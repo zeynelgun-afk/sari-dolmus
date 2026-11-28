@@ -1,0 +1,71 @@
+using UnityEngine;
+
+namespace SariDolmus
+{
+    /// <summary>
+    /// Version shown in the menus and used by the updater. Single source of truth: BuildWindows copies it into
+    /// PlayerSettings.bundleVersion, tools/make-installer.ps1 and tools/release.ps1 read it from this file.
+    /// </summary>
+    public static class GameVersion
+    {
+        public const string Current = "0.5.0";
+        /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
+        public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
+    }
+
+    /// <summary>Player settings (PlayerPrefs, separate from the shop save): weather/season automation and updates.</summary>
+    public static class GameSettings
+    {
+        public enum SeasonMode { Auto, Spring, Summer, Autumn, Winter }
+
+        public static bool AutoTime { get => Get("AutoTime", 1) == 1; set => Set("AutoTime", value ? 1 : 0); }
+        public static bool AutoWeather { get => Get("AutoWeather", 1) == 1; set => Set("AutoWeather", value ? 1 : 0); }
+        public static SeasonMode Season { get => (SeasonMode)Mathf.Clamp(Get("Season", 0), 0, 4); set => Set("Season", (int)value); }
+        /// <summary>0 slow, 1 normal, 2 fast: how long a time-of-day / weather phase lasts.</summary>
+        public static int Speed { get => Mathf.Clamp(Get("Speed", 1), 0, 2); set => Set("Speed", value); }
+        public static bool CheckUpdates { get => Get("CheckUpdates", 1) == 1; set => Set("CheckUpdates", value ? 1 : 0); }
+        /// <summary>Online play (Online.cs): share your dolmuş and name, see the other drivers. Tests: off unless -sdOnline.</summary>
+        public static bool Online { get => Get("Online", 1) == 1; set => Set("Online", value ? 1 : 0); }
+        /// <summary>Driver radio: hold V to talk, hear other drivers (VoiceChat.cs).</summary>
+        public static bool Voice { get => Get("Voice", 1) == 1; set => Set("Voice", value ? 1 : 0); }
+        /// <summary>Graphics: 0 automatic (starts at the highest level), 1 high, 2 medium, 3 low (QualityMenu).</summary>
+        public static int Quality { get => Mathf.Clamp(Get("Quality", 0), 0, 3); set => Set("Quality", value); }
+        /// <summary>Map: 0 Adana · Huzurevleri (real, OpenStreetMap), 1 the made-up grid city. Each is its own scene.</summary>
+        public static int Map { get => Mathf.Clamp(Get("Map", 0), 0, 1); set => Set("Map", value); }
+        public static string MapScene => Map == 0 ? Game.OsmScene : "SampleScene";
+        public static readonly string[] MapNames = { "Adana · Huzurevleri (gerçek harita)", "Hayali şehir" };
+        /// <summary>Tests open their scene themselves (BatchTools.PlaySnapshots -sdMap); never switch it.</summary>
+        public static bool IsTest => Test;
+
+        /// <summary>Driver name typed on the start screen (also the online name). Tests: "Test".</summary>
+        public static string PlayerName
+        {
+            get { if (playerName == null) playerName = Test ? "Test" : PlayerPrefs.GetString("sd.PlayerName", ""); return playerName; }
+            set { playerName = (value ?? "").Trim(); if (!Test) { PlayerPrefs.SetString("sd.PlayerName", playerName); PlayerPrefs.Save(); } }
+        }
+        static string playerName;
+
+        /// <summary>Seconds per phase for Speed (slow / normal / fast).</summary>
+        public static float PhaseSeconds => Speed == 0 ? 420f : Speed == 2 ? 75f : 180f;
+
+        /// <summary>AutoShot runs must not depend on (or change) the player's settings.</summary>
+        static readonly bool Test = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdShots") >= 0;
+        // read every frame (Atmosphere.AutoTick): cached, PlayerPrefs only on first read and on change (no per-frame garbage)
+        static readonly System.Collections.Generic.Dictionary<string, int> cache = new System.Collections.Generic.Dictionary<string, int>();
+        static int Get(string k, int def)
+        {
+            if (cache.TryGetValue(k, out int v)) return v;
+            v = Test ? TestValue(k, def) : PlayerPrefs.GetInt("sd." + k, def);
+            cache[k] = v;
+            return v;
+        }
+        static void Set(string k, int v) { cache[k] = v; if (!Test) { PlayerPrefs.SetInt("sd." + k, v); PlayerPrefs.Save(); } }
+        // tests: everything manual and fixed, so screenshots stay deterministic
+        static int TestValue(string k, int def) => k == "AutoTime" || k == "AutoWeather" || k == "CheckUpdates" ? 0 : k == "Season" ? (int)SeasonMode.Summer
+                                                   : k == "Quality" ? 2   // tests stay on fixed "Orta" (comparable telemetry)
+                                                   : k == "Online" ? (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdOnline") >= 0 ? 1 : 0) : def;
+
+        public static readonly string[] SeasonNames = { "Rastgele (otomatik)", "İlkbahar", "Yaz", "Sonbahar", "Kış" };
+        public static readonly string[] SpeedNames = { "Yavaş (7 dk)", "Normal (3 dk)", "Hızlı (75 sn)" };
+    }
+}

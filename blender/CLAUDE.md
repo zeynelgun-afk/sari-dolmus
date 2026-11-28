@@ -1,0 +1,43 @@
+# Blender scriptleri
+
+Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`. Her `make_*.py` sahneyi sıfırdan kurar (`read_factory_settings(use_empty=True)`) ve FBX dışa aktarır. `out/*.blend` dosyaları kaynak değil, sadece bakmak ve elle denemek için üretilir.
+
+## Çalıştırma ve doğrulama
+- Hepsi: `blender/build_all.ps1`. Yeni bir script eklediğinde `$jobs` listesine de ekle.
+- Tek script: `blender --background --factory-startup --python-exit-code 1 --python blender/make_dolmus.py -- --out unity/SariDolmus/Assets/Resources/Models/Dolmus.fbx --blend blender/out/Dolmus.blend`
+- Görsel kontrol: modeli değiştirdikten sonra render al ve PNG'lere bak.
+  - `blender --background blender/out/Dolmus.blend --python-exit-code 1 --python blender/tools/preview.py -- <MUTLAK_yol_öneki>` → 2 dış, 3 iç görünüm
+  - `blender/tools/section.py`: kesit ve tavansız plan görünümü
+  - Çıktı öneki mutlak yol olmalı, göreli yol verilirse Blender dosyayı yazmaz.
+- Python hatasında çıkış kodu 1 olur. Başarılı çalışma `[make_*] exported` satırı basar.
+
+## Unity ile sözleşme
+- Ölçü metre. Kod "JS uzayında" yazılır (x aracın solu, y yukarı, z ileri; index.html ile aynı) ve `js()` ile Blender'a çevrilir: ön = Blender `+Y`, sağ (kaldırım ve kapı tarafı) = Blender `+X`. Unity'de bu `+Z` ileri ve `+X` sağ olur, yani Unity x = -JS x.
+- Eksen eşlemesi Unity'de AutoShot testiyle doğrulandı: Unity X = Blender X, Unity Z = Blender Y. Teoriden türetilen ilk varsayım (ön = `-Y`) aracı 180° ters çıkarmıştı. Eksen ayarına dokunursan testi tekrar çalıştır.
+- FBX ayarları: `axis_forward="-Z"`, `axis_up="Y"`, `bake_space_transform=True`, `apply_scale_options="FBX_SCALE_ALL"`. Unity tarafı `Assets/Editor/BatchTools.cs` → `ModelImportRules`.
+- Unity'nin isimle aradığı objeler: `Body`, `Door`, `SteeringWheel`, `Wheel_FL/FR/RL/RR`, `Needle_Speed`, `Needle_Rpm`, `DashFan`. Origin'leri döndükleri noktada (göbek, gösterge merkezi), kapı için kapalı konumda olmalı (`set_origin`).
+  - İbreler sıfırda (sol alt, -135°) dışa aktarılır; `BusModel.SetGauges` onları gösterge yüzüne dik eksende (direksiyon kolonu ekseni `(0, .423, -.906)`) saat yönünde 270° çevirir. Gösterge yerini değiştirirsen `BusModel.DialAxis` ve `FanAxis`'i de güncelle.
+  - Şoför görüşü kontrolü: `preview.py` → `_int_driver_game.png` (Unity iç kamerasıyla aynı göz/açı), `_int_cluster.png`, `_int_stack.png` (radyo/klima yakın çekim), `_int_glovebox.png`.
+- Yazılar (gösterge rakamları, radyo ekranı, tuş etiketleri) `text()` ile gerçek mesh olarak üretilir: düz, üçgenlenmiş, tek yüzlü, ön yüz izleyiciye bakar. Gösterge yüzünde `CL_RIGHT/CL_UP`, ön panelde `dash_text()` kullan. Fabrika fontu kullanılıyor; Türkçe karakter denenmedi, ASCII tercih et.
+- Unity'nin isimle aradığı empty'ler:
+  - `Seat_00` … `Seat_13`: yolcu kalça noktaları, 14 = `Mission.Cap`
+  - `Seat_Driver`
+  - `Eye_Driver`, `Eye_Passenger`: iç kameralar
+- Materyal adları Unity'de davranışı belirler:
+  - adında `Tail` geçen → fren lambası
+  - `Glass` geçen → saydam yapılır
+  - `InteriorLight` → ışık yayar
+  - `DialMarks`, `Needle`, `Gauges`, `DisplayText`, `LedGreen` → `BusModel` emisyon verir (FBX emisyonuna güvenme)
+- Gövde içi boş bir kabuk: Solidify (iç yüzeylere `InteriorPanel` materyali) ve ardından Boolean (EXACT) ile pencere/kapı boşlukları açılır. `join()` modifier'ları önce uygular; elle join yaparsan modifier'lar kaybolur.
+- Konkav n-gon bırakma, Unity bunları yanlış üçgenler.
+- Hafif ticari araçlar (`make_van.py --kind van|pickup` → `Van.fbx`, `Pickup.fbx`):
+  - Sözleşme `make_car.py` ile aynı: `Paint` beyaz (Unity örnek başına boyar), `TailLight`, `Wheel_*`.
+  - Boylar 4,7 m ve 5,1 m. Unity'de `Traffic.Car.len` bu boylara göre ayarlı; modeli uzatırsan onu da güncelle.
+- Ağaçlar (`make_trees.py`, `--outdir` ile başka klasöre yazılabilir):
+  - Materyal sırası Unity'nin mevsim/ıslaklık eşlemesi için sabit: `Bark`, `LeafInner`, `Leaf*`; palmiyede `PalmBark`, `Frond`, `Dates`.
+  - Türler: çınar, servi, palmiye, turunç (`Tree_Turunc`; meyve hem dokuda hem küçük toplar) ve kızılçam (`Tree_Pine`).
+  - Yaprak adında `Evergreen` geçen malzeme sonbaharda sararmaz (`Atmosphere`). Servi ve palmiye de sararmaz.
+  - Yaprak kartlarının normalleri taç merkezinden dışarı bakar (`crown_normals`, özel split normal): taç tek bir hacim gibi ışıklanır.
+  - Unity'de yaprak malzemeleri opak, alpha clip'li, speküler ve yansıması kapalı (`ModelImportRules`). Kurallar değişince oradaki `GetVersion()` sayısını artır.
+  - Bmesh ile yeni UV katmanı açarken adı ortak `UV` sabiti olmalı. Blender 5 bmesh'te isimsiz katmanı "Float2" diye adlandırıyor; iki ayrı UV seti olunca Unity yaprak kartlarını yanlış UV ile çizip görünmez yapıyor.
+- Dolmuş gövdesi Karsan J9/J10 tipi düz burun (profil `profile_points`, ön cam `WS_*`). Kokpit (`_cab_start`'tan direksiyon kolonuna kadar olan parçalar, ibreler, fan, direksiyon, ön koltuklar, `Eye_Driver`) eski uzun kaputlu konumunda yazılı ve blok hâlinde `CAB_DZ` (0,45 m) öne taşınıyor. Yeni kokpit parçası eklerken eski koordinatlarla yaz. `preview.py` bu kaymayı `Eye_Driver`'dan okur. Unity tarafında güzergâh tabelası ve saçak z'si (`BusModel`) ön cama bağlı; ön camı oynatırsan onları da güncelle. Aynısı silecekler ve cam damlaları (`Windscreen.cs`) için de geçerli. Silecekler modelde yok, Unity'de kuruluyor.

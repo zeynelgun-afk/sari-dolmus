@@ -1,0 +1,987 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SariDolmus
+{
+    /// <summary>
+    /// Builds a real neighbourhood from an OpenStreetMap extract (docs/HARITA_OSM.md): roads (asphalt strips, junction
+    /// fills, raised sidewalks with kerbs, lane and edge lines, zebras), apartment blocks from the building outlines
+    /// (textured walls with glass panes, balconies, shop fronts with signs on street-facing sides, roof water heaters),
+    /// parks, trees and street lamps; wall colliders for the bus and the camera.
+    /// Placement variety comes from MatLib.Hash (by building / edge index), never Rng.
+    /// Fills the same static lists the grid city fills (StreetLamps, TreeCanopies, CamObstacles, ShopSigns,
+    /// Balconies, City.Rects for the map edge), so Atmosphere, FacadeLife and the camera work unchanged.
+    /// </summary>
+    public class OsmCity : MonoBehaviour
+    {
+        public const int BuildingLayer = 9;   // wall colliders: the chase camera sphere-casts against these
+        const float SW = 2.8f, Kerb = .2f, GF = 3.6f, FH = 3.0f, Bay = 3.4f;
+        static readonly int[] Walls = { 0xe8dcc4, 0xd9c2a0, 0xf1e6d2, 0xc9a98a, 0xe4d6bd, 0xd7cbb8, 0xbfae95, 0xe9e4da, 0xd8c7b5 };
+        static readonly int[] GlassCols = { 0x5d6f82, 0x5d6f82, 0x6a7f94, 0x4e5d6d, 0xa8997f, 0x8d9ba8 };
+        static readonly int[] SignCols = { 0xc8452f, 0x2f7d5b, 0x2b5fa8, 0xe0a020, 0x7a2f5c, 0x2a2d33, 0xf0f0f0 };
+
+        public MapData Map;
+        public RoadNet Net;
+        public readonly List<Vector2[]> BuildingPolys = new List<Vector2[]>();
+        public readonly List<float> BuildingHeights = new List<float>();
+        /// <summary>Tests.</summary>
+        public int Windows, BalconyCount, Trees, Lamps, Turunc, Pines;
+        public Vector2 SampleTurunc, SamplePine;
+
+        CellMeshes cells;
+        MeshBatch batch;
+        Material asph, side, kerb, paint, lot, grass, soil, stone, roof, cornice, slab, frame, sill, acM, shopFrame;
+        readonly Dictionary<int, Material> glassCache = new Dictionary<int, Material>();
+        readonly Material[] wallMats = new Material[Walls.Length];
+
+        public static OsmCity Current;
+
+        public void Build(MapData m)
+        {
+            Current = this;
+            Map = m;
+            Net = RoadNet.Build(m);
+            RoadNet.Current = Net;
+            City.Rects.Clear(); City.Blocks.Clear();
+            CityBuilder.Footprints.Clear(); CityBuilder.TreeCanopies.Clear(); CityBuilder.StreetLamps.Clear();
+            CityBuilder.ShopSigns.Clear(); CityBuilder.Balconies.Clear(); CityBuilder.ParkedCars.Clear(); CityBuilder.ShopSignNames.Clear();
+            CamObstacles.Segments.Clear();
+
+            cells = new CellMeshes();
+            batch = new MeshBatch();
+            Materials();
+            Ground();
+            Roads();
+            Areas();
+            CollectPois();
+            for (int i = 0; i < m.buildings.Length; i++) Building(i, m.buildings[i]);
+            TreesAndLamps();
+            cells.Flush(transform, "Osm");
+            batch.Flush(transform, "OsmParts");
+
+            // keep the bus inside the extract: walls a little beyond the playable square
+            float big = 1e4f, e = m.half + 45;
+            City.Rects.Add(new Rect2(-big, big, -big, -e));
+            City.Rects.Add(new Rect2(-big, big, e, big));
+            City.Rects.Add(new Rect2(-big, -e, -big, big));
+            City.Rects.Add(new Rect2(e, big, -big, big));
+
+            // no bake yet: one realtime reflection probe so glass and paint pick up the sky and the blocks
+            if (Application.isPlaying)
+            {
+                var probeGo = new GameObject("ReflectionProbe");
+                probeGo.transform.SetParent(transform, false);
+                probeGo.transform.position = new Vector3(0, 14, 0);
+                var probe = probeGo.AddComponent<ReflectionProbe>();
+                probe.mode = ReflectionProbeMode.Realtime;
+                probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+                probe.size = new Vector3(m.half * 2 + 200, 160, m.half * 2 + 200);
+                probe.resolution = 256;
+                probe.RenderProbe();
+            }
+        }
+
+        // ---------- materials ----------
+        void Materials()
+        {
+            asph = MatLib.Make(Color.white, .08f, 0f, MatLib.Asphalt()); asph.name = "Asphalt";
+            MatLib.SetNormal(asph, MatLib.AsphaltNormal(), .6f);
+            side = MatLib.Make(Color.white, .15f, 0f, MatLib.Sidewalk()); side.name = "Sidewalk";
+            MatLib.SetNormal(side, MatLib.SidewalkNormal(), .8f);
+            grass = MatLib.Make(Color.white, .05f, 0f, MatLib.Grass()); grass.name = "Grass";
+            lot = MatLib.Make(Color.white, .05f, 0f, LotTexture()); lot.name = "GrassLot";   // "Grass…": seasons + snow
+            soil = MatLib.Make(MatLib.Hex(0xb49a78), .05f); soil.name = "Soil";
+            kerb = MatLib.Flat(MatLib.Hex(0xbdb6aa), .2f);
+            paint = MatLib.Flat(MatLib.Hex(0xf2f2ec), .3f);
+            stone = MatLib.Make(Color.white, .12f, 0f, MatLib.Stone(), new Vector2(6, 1)); stone.name = "Stone";
+            MatLib.SetNormal(stone, MatLib.StoneNormal(), 1f);
+            roof = MatLib.Flat(MatLib.Hex(0x8d8a86), .1f);
+            cornice = MatLib.Flat(MatLib.Hex(0x9b9488), .15f);
+            slab = MatLib.Flat(MatLib.Hex(0xbdb7ac), .1f);
+            frame = MatLib.Flat(MatLib.Hex(0x2d3035), .6f, .6f);
+            sill = MatLib.Flat(MatLib.Hex(0xd8d2c6), .3f);
+            acM = MatLib.Flat(MatLib.Hex(0xe9e9e6), .5f);
+            shopFrame = MatLib.Flat(MatLib.Hex(0x2a2d33), .5f, .3f);
+            for (int i = 0; i < Walls.Length; i++)
+            {
+                wallMats[i] = MatLib.Make(Color.white, .05f, 0f, FacadeTexture(MatLib.Hex(Walls[i]), i));
+                wallMats[i].name = "Plaster" + i;
+                MatLib.SetNormal(wallMats[i], MatLib.PlasterNormal(), .5f);
+            }
+        }
+
+        Material Glass(int hex)
+        {
+            if (!glassCache.TryGetValue(hex, out var m))
+            {
+                m = MatLib.Make(MatLib.Hex(hex) * .55f, .96f, .7f);
+                m.name = "Glass" + hex.ToString("x6");
+                glassCache[hex] = m;
+            }
+            return m;
+        }
+
+        /// <summary>One bay × one floor of plastered wall with a white-framed window opening (glass is a separate quad).</summary>
+        static Texture2D FacadeTexture(Color baseCol, int seed) => MatLib.Tex(128, 128, (x, y) =>
+        {
+            float u = x / 128f, v = y / 128f;
+            // window opening (glass quad covers u .31–.69, v .34–.82), white frame 2 % around it, sill below
+            bool frameZone = u > .29f && u < .71f && v > .32f && v < .84f;
+            bool sillZone = u > .27f && u < .73f && v > .29f && v <= .32f;
+            float blot = (Mathf.PerlinNoise(x * .05f + seed * 7.3f, y * .04f) - .5f) * .08f + (MatLib.Hash(x, y, 90 + seed) - .5f) * .04f;
+            if (frameZone) return new Color(.93f, .93f, .9f);
+            if (sillZone) return new Color(.84f, .82f, .78f);
+            float streak = v < .3f && u > .3f && u < .7f ? (.3f - v) * .25f : 0;    // dirt run below the sill
+            float k = 1 + blot - streak;
+            return new Color(baseCol.r * k, baseCol.g * k, baseCol.b * k);
+        });
+
+        /// <summary>Bare lot between the blocks: dusty soil with grass tufts.</summary>
+        static Texture2D LotTexture() => MatLib.Tex(128, 128, (x, y) =>
+        {
+            float g = Mathf.PerlinNoise(x * .06f, y * .06f) + (MatLib.Hash(x, y, 77) - .5f) * .3f;
+            var dirt = new Color(.62f, .55f, .44f); var grassC = new Color(.45f, .55f, .3f);
+            return Color.Lerp(dirt, grassC, Mathf.Clamp01((g - .45f) * 2.5f)) * (.92f + MatLib.Hash(x, y, 78) * .12f);
+        });
+
+        // ---------- ground, roads ----------
+        void Ground()
+        {
+            float s = (Map.half + 300) * 2;
+            var g = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            g.name = "Ground"; g.transform.SetParent(transform, false);
+            g.transform.localScale = new Vector3(s / 10, 1, s / 10);
+            var m = new Material(lot); m.name = "GrassLot"; m.SetTextureScale("_BaseMap", Vector2.one * (s / 9f));
+            g.GetComponent<MeshRenderer>().sharedMaterial = m;
+            MeshBatch.Kill(g.GetComponent<Collider>());
+        }
+
+        static Vector3 V(Vector2 p, float y) => new Vector3(p.x, y, p.y);
+        static Vector2 UvW(Vector2 p, float tile) => p / tile;
+
+        void Roads()
+        {
+            foreach (var e in Net.Edges)
+            {
+                float s0 = Net.Nodes[e.a].radius, s1 = e.len - Net.Nodes[e.b].radius;
+                if (s1 - s0 < .3f) continue;
+                var samples = Samples(e, s0, s1);
+                float hw = e.width / 2;
+                // asphalt strip, sidewalks + kerb faces on both sides
+                Strip(samples, -hw, hw, .02f, asph, 5.7f);
+                Strip(samples, hw, hw + SW, Kerb, side, 4.2f);
+                Strip(samples, -hw - SW, -hw, Kerb, side, 4.2f);
+                KerbFace(samples, hw, true); KerbFace(samples, -hw, false);
+                Markings(e, s0, s1);
+            }
+            foreach (var n in Net.Nodes) if (n.edges.Count >= 3) { Junction(n); Corners(n); }
+        }
+
+        /// <summary>
+        /// Sidewalk corners: between each pair of neighbouring streets at a junction, a raised slab joins the left
+        /// sidewalk of one to the right sidewalk of the next (the strips stop where the junction starts), with its kerb.
+        /// </summary>
+        void Corners(RoadNet.Node n)
+        {
+            var arms = new List<(float ang, Vector2 p, Vector2 r, float hw)>();
+            foreach (var ei in n.edges)
+            {
+                var e = Net.Edges[ei]; bool atA = e.a == n.id;
+                var p = RoadNet.PointAt(e, atA ? Mathf.Min(n.radius, e.len) : Mathf.Max(0, e.len - n.radius), out var t);
+                if (!atA) t = -t;
+                arms.Add((Mathf.Atan2(t.y, t.x), p, RoadNet.Right(t), e.width / 2));
+            }
+            arms.Sort((a, b) => a.ang.CompareTo(b.ang));
+            for (int i = 0; i < arms.Count; i++)
+            {
+                var A = arms[i]; var B = arms[(i + 1) % arms.Count];
+                float gap = Mathf.Repeat(B.ang - A.ang, Mathf.PI * 2);
+                if (gap > Mathf.PI * 1.15f || gap < .15f) continue;       // no corner on the open side of a dead end / overlapping arms
+                // A's left side faces B; B's right side faces A
+                Vector2 ak = A.p - A.r * A.hw, ao = A.p - A.r * (A.hw + SW), bk = B.p + B.r * B.hw, bo = B.p + B.r * (B.hw + SW);
+                if ((ak - bk).magnitude > n.radius * 3.5f) continue;
+                var poly = new[] { ak, ao, bo, bk };
+                if (RoadNet.SignedArea(poly) > 0) System.Array.Reverse(poly);   // clockwise from above
+                cells.Tri(side, V(poly[0], Kerb), V(poly[1], Kerb), V(poly[2], Kerb), UvW(poly[0], 4.2f), UvW(poly[1], 4.2f), UvW(poly[2], 4.2f));
+                cells.Tri(side, V(poly[0], Kerb), V(poly[2], Kerb), V(poly[3], Kerb), UvW(poly[0], 4.2f), UvW(poly[2], 4.2f), UvW(poly[3], 4.2f));
+                // kerb face along ak→bk, facing the junction
+                var mid = (ak + bk) / 2; var face = (n.p - mid);
+                var d = (bk - ak); bool flip = Vector2.Dot(RoadNet.Right(d.normalized), face) < 0;
+                Vector2 l = flip ? bk : ak, rr = flip ? ak : bk;   // seen from the junction: l on the left
+                cells.Quad(kerb, V(l, 0), V(l, Kerb), V(rr, Kerb), V(rr, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                Corners_++;
+            }
+        }
+        public int Corners_;
+
+        // ---------- walkable sidewalk width (pedestrians stay out of buildings that stand close to the kerb) ----------
+        readonly List<Rect> buildingBounds = new List<Rect>();
+        readonly Dictionary<(int, int), float[]> walkInset = new Dictionary<(int, int), float[]>();
+        const float WalkStep = 3f;
+
+        bool NearBuilding(Vector2 p, float pad)
+        {
+            if (buildingBounds.Count != BuildingPolys.Count)
+            {
+                buildingBounds.Clear();
+                foreach (var poly in BuildingPolys)
+                {
+                    Vector2 mn = poly[0], mx = poly[0]; foreach (var q in poly) { mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q); }
+                    buildingBounds.Add(Rect.MinMaxRect(mn.x, mn.y, mx.x, mx.y));
+                }
+            }
+            for (int i = 0; i < BuildingPolys.Count; i++)
+            {
+                var b = buildingBounds[i];
+                if (p.x < b.xMin - pad || p.x > b.xMax + pad || p.y < b.yMin - pad || p.y > b.yMax + pad) continue;
+                var poly = BuildingPolys[i];
+                if (RoadNet.Inside(poly, p)) return true;
+                for (int k = 0, j = poly.Length - 1; k < poly.Length; j = k++)
+                {
+                    var a = poly[j]; var dd = poly[k] - a; float l2 = dd.sqrMagnitude; if (l2 < 1e-6f) continue;
+                    var q = a + dd * Mathf.Clamp01(Vector2.Dot(p - a, dd) / l2);
+                    if ((p - q).sqrMagnitude < pad * pad) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>How far from the kerb a pedestrian can walk on this sidewalk (≤ 1.4 m; less where a wall is close).</summary>
+        public float WalkInset(RoadNet.Edge e, int side, float s)
+        {
+            if (!walkInset.TryGetValue((e.id, side), out var tab))
+            {
+                int n = Mathf.Max(2, Mathf.CeilToInt(e.len / WalkStep) + 1);
+                tab = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    var c = RoadNet.PointAt(e, i * WalkStep, out var t); var r = RoadNet.Right(t) * side;
+                    float ok = .4f;
+                    for (float o = .4f; o <= 1.4f + 1e-3f; o += .25f) { if (NearBuilding(c + r * (e.width / 2 + o), .45f)) break; ok = o; }
+                    // a footprint over the whole sidewalk (OSM passages, odd tagging): negative = blocked, walkers turn back
+                    if (InsideBuildingPad(c + r * (e.width / 2 + ok), .1f)) ok = -ok;
+                    tab[i] = ok;
+                }
+                walkInset[(e.id, side)] = tab;
+            }
+            float f = Mathf.Clamp(s / WalkStep, 0, tab.Length - 1);
+            int i0 = Mathf.FloorToInt(f), i1 = Mathf.Min(tab.Length - 1, i0 + 1);
+            return Mathf.Lerp(Mathf.Abs(tab[i0]), Mathf.Abs(tab[i1]), f - i0);
+        }
+
+        /// <summary>A building covers the sidewalk here (see WalkInset): pedestrians do not walk on.</summary>
+        public bool WalkBlocked(RoadNet.Edge e, int side, float s)
+        {
+            WalkInset(e, side, s);   // builds the table
+            var tab = walkInset[(e.id, side)];
+            int i = Mathf.Clamp(Mathf.RoundToInt(s / WalkStep), 0, tab.Length - 1);
+            return tab[i] < 0;
+        }
+
+        /// <summary>Polyline samples (point, unit tangent) between s0 and s1, including interior vertices.</summary>
+        List<(Vector2 p, Vector2 t)> Samples(RoadNet.Edge e, float s0, float s1)
+        {
+            var l = new List<(Vector2, Vector2)>();
+            var p0 = RoadNet.PointAt(e, s0, out var t0); l.Add((p0, t0));
+            for (int k = 1; k < e.pts.Length - 1; k++)
+                if (e.cum[k] > s0 + .2f && e.cum[k] < s1 - .2f)
+                {
+                    var tin = (e.pts[k] - e.pts[k - 1]).normalized; var tout = (e.pts[k + 1] - e.pts[k]).normalized;
+                    l.Add((e.pts[k], (tin + tout).normalized));
+                }
+            var p1 = RoadNet.PointAt(e, s1, out var t1); l.Add((p1, t1));
+            return l;
+        }
+
+        void Strip(List<(Vector2 p, Vector2 t)> s, float off0, float off1, float y, Material m, float tile)
+        {
+            for (int i = 1; i < s.Count; i++)
+            {
+                var a = s[i - 1]; var b = s[i];
+                var ra = RoadNet.Right(a.t); var rb = RoadNet.Right(b.t);
+                Vector2 a0 = a.p + ra * off0, a1 = a.p + ra * off1, b0 = b.p + rb * off0, b1 = b.p + rb * off1;
+                // seen from above: left(a0) → left(b0) → right(b1) → right(a1) is clockwise
+                cells.Quad(m, V(a0, y), V(b0, y), V(b1, y), V(a1, y), UvW(a0, tile), UvW(b0, tile), UvW(b1, tile), UvW(a1, tile), false);
+            }
+        }
+
+        void KerbFace(List<(Vector2 p, Vector2 t)> s, float off, bool rightSide)
+        {
+            for (int i = 1; i < s.Count; i++)
+            {
+                var a = s[i - 1]; var b = s[i];
+                Vector2 pa = a.p + RoadNet.Right(a.t) * off, pb = b.p + RoadNet.Right(b.t) * off;
+                // faces the road: on the right side the viewer looks right→left
+                if (rightSide) cells.Quad(kerb, V(pb, 0), V(pb, Kerb), V(pa, Kerb), V(pa, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                else cells.Quad(kerb, V(pa, 0), V(pa, Kerb), V(pb, Kerb), V(pb, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+            }
+        }
+
+        void Junction(RoadNet.Node n)
+        {
+            var pts = new List<Vector2>();
+            foreach (var ei in n.edges)
+            {
+                var e = Net.Edges[ei];
+                bool atA = e.a == n.id;
+                float s = atA ? Mathf.Min(n.radius, e.len) : Mathf.Max(0, e.len - n.radius);
+                var p = RoadNet.PointAt(e, s, out var t);
+                if (!atA) t = -t;                         // pointing away from the node
+                var r = RoadNet.Right(t);
+                pts.Add(p + r * e.width / 2); pts.Add(p - r * e.width / 2);
+            }
+            pts.Sort((a, b) => Mathf.Atan2(a.y - n.p.y, a.x - n.p.x).CompareTo(Mathf.Atan2(b.y - n.p.y, b.x - n.p.x)));
+            for (int i = 0; i < pts.Count; i++)
+            {
+                var a = pts[i]; var b = pts[(i + 1) % pts.Count];
+                // CCW sorted → (centre, b, a) is clockwise from above
+                cells.Tri(asph, V(n.p, .021f), V(b, .021f), V(a, .021f), UvW(n.p, 5.7f), UvW(b, 5.7f), UvW(a, 5.7f));
+            }
+        }
+
+        void Markings(RoadNet.Edge e, float s0, float s1)
+        {
+            float hw = e.width / 2;
+            // dashed divider between the directions (or between the lanes of a one-way road)
+            bool divider = !e.oneway || e.lanesF >= 2;
+            float c = e.oneway ? 0 : (e.lanesB - e.lanesF) * RoadNet.LaneW / 2;
+            if (divider)
+                for (float s = s0 + 2; s + 3 < s1 - 2; s += 7)
+                    Dash(e, s, s + 3, c, .14f);
+            // solid edge lines on major roads
+            if (e.Major) { Dash(e, s0 + .5f, s1 - .5f, hw - .35f, .14f); Dash(e, s0 + .5f, s1 - .5f, -hw + .35f, .14f); }
+            // zebras: at junction approaches of major roads / signals, and at tagged mid-block crossings
+            var na = Net.Nodes[e.a]; var nb = Net.Nodes[e.b];
+            if (na.edges.Count >= 3 && (e.Major || na.signal || na.crossing)) Zebra(e, s0 + 2f);
+            if (nb.edges.Count >= 3 && (e.Major || nb.signal || nb.crossing)) Zebra(e, s1 - 2f);
+            foreach (var cs in e.crossings) if (cs > s0 + 4 && cs < s1 - 4) Zebra(e, cs);
+        }
+
+        void Dash(RoadNet.Edge e, float sa, float sb, float off, float w)
+        {
+            if (sb - sa < .3f) return;
+            var s = Samples(e, sa, sb);
+            Strip(s, off - w / 2, off + w / 2, .03f, paint, 10f);
+        }
+
+        void Zebra(RoadNet.Edge e, float s)
+        {
+            var p = RoadNet.PointAt(e, s, out var t); var r = RoadNet.Right(t);
+            float hw = e.width / 2 - .5f;
+            for (float o = -hw + .3f; o <= hw - .2f; o += 1.1f)
+            {
+                Vector2 a = p - t * 1.5f + r * (o - .28f), b = p + t * 1.5f + r * (o - .28f), c = p + t * 1.5f + r * (o + .28f), d = p - t * 1.5f + r * (o + .28f);
+                cells.Quad(paint, V(a, .031f), V(b, .031f), V(c, .031f), V(d, .031f), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+            }
+            Zebras.Add((p, t, e.width));
+        }
+
+        /// <summary>Zebra crossings (centre, road direction, road width): pedestrians cross here.</summary>
+        public readonly List<(Vector2 p, Vector2 t, float width)> Zebras = new List<(Vector2, Vector2, float)>();
+
+        // ---------- areas (parks, grass, parking…) ----------
+        void Areas()
+        {
+            for (int i = 0; i < Map.areas.Length; i++)
+            {
+                var a = Map.areas[i];
+                var poly = MapData.Poly(a.pts);
+                var m = a.kind == "parking" ? asph : a.kind == "construction" || a.kind == "farmland" ? soil : grass;
+                float y = a.kind == "parking" ? .025f : .04f + (i % 5) * .002f;
+                var tris = RoadNet.Triangulate(poly);
+                for (int k = 0; k < tris.Count; k += 3)
+                {
+                    Vector2 p0 = poly[tris[k]], p1 = poly[tris[k + 1]], p2 = poly[tris[k + 2]];
+                    cells.Tri(m, V(p0, y), V(p2, y), V(p1, y), UvW(p0, 6f), UvW(p2, 6f), UvW(p1, 6f));   // CCW → clockwise from above
+                }
+                if (a.kind == "park" || a.kind == "grass" || a.kind == "playground") parkPolys.Add(poly);
+            }
+        }
+        readonly List<Vector2[]> parkPolys = new List<Vector2[]>();
+
+        // ---------- buildings ----------
+        void Building(int bi, MapPoly b)
+        {
+            var poly = MapData.Poly(b.pts);
+            if (poly.Length < 3) return;
+            if (RoadNet.SignedArea(poly) < 0) System.Array.Reverse(poly);   // CCW: outward = right of each edge
+            float area = RoadNet.SignedArea(poly);
+            float H(int k) => MatLib.Hash(bi, k, 4242);
+            // building type from the map: school, supermarket / shop building, or housing
+            var kind = Kind.Housing;
+            if (b.kind == "school" || b.kind == "university" || b.kind == "kindergarten") kind = Kind.School;
+            else if (b.kind == "supermarket" || b.kind == "retail" || b.kind == "commercial" || b.kind == "kiosk") kind = Kind.Market;
+            bool small = area < 60 && kind == Kind.Housing;
+            // floors: the map's own count when it has one; otherwise from the footprint, as in Huzurevleri the big
+            // footprints are the 10–14 storey site towers and the small ones older 3–6 storey blocks
+            int floors = b.levels > 0 ? b.levels
+                       : kind == Kind.School ? 3 + (int)(H(1) * 2)
+                       : kind == Kind.Market ? 0
+                       : small ? 1 + (int)(H(1) * 2)
+                       : area >= 450 ? 10 + (int)(H(1) * 5)
+                       : area >= 200 ? 7 + (int)(H(1) * 6)
+                       : 3 + (int)(H(1) * 4);
+            float top = small ? floors * 3.2f : kind == Kind.Market ? 5.4f : GF + floors * FH + .6f;
+            BuildingPolys.Add(poly); BuildingHeights.Add(top);
+            var wall = kind == Kind.School ? SchoolWall() : wallMats[(int)(H(2) * wallMats.Length) % wallMats.Length];
+            int glassHex = GlassCols[(int)(H(3) * GlassCols.Length) % GlassCols.Length];
+            float balStyle = kind == Kind.Housing ? H(4) : 1f;   // < .35 solid panels, < .7 glass, else no balconies
+            string label = !string.IsNullOrEmpty(b.name) ? b.name : kind == Kind.School ? "OKUL" : null;
+            bool nameDone = label == null;
+
+            var col = new GameObject("BuildingWalls"); col.layer = BuildingLayer; col.transform.SetParent(transform, false);
+            for (int i = 0; i < poly.Length; i++)
+            {
+                Vector2 p0 = poly[i], p1 = poly[(i + 1) % poly.Length];
+                float len = (p1 - p0).magnitude; if (len < .3f) continue;
+                var t = (p1 - p0) / len; var n = RoadNet.Right(t);
+                // one rotated child collider per wall, for the bus and the chase camera
+                var mid = (p0 + p1) / 2 - n * .3f;
+                var wgo = new GameObject("Wall"); wgo.layer = BuildingLayer; wgo.transform.SetParent(col.transform, false);
+                wgo.transform.SetPositionAndRotation(new Vector3(mid.x, top / 2, mid.y), Quaternion.LookRotation(new Vector3(n.x, 0, n.y)));
+                var bc = wgo.AddComponent<BoxCollider>(); bc.size = new Vector3(len + .3f, top, .6f);
+
+                bool facesStreet = Facade(bi, i, p0, p1, len, t, n, floors, top, small, kind, wall, glassHex, balStyle);
+                // the map's name for the building (a site): lettering over the entrance on its first street side
+                if (!nameDone && facesStreet && len > 6) { nameDone = true; NameSign(label, p0, p1, t, n, kind); }
+            }
+            // roof cap + parapet
+            var tris = RoadNet.Triangulate(poly);
+            for (int k = 0; k < tris.Count; k += 3)
+            {
+                Vector2 a = poly[tris[k]], bb = poly[tris[k + 1]], c = poly[tris[k + 2]];
+                cells.Tri(roof, V(a, top), V(c, top), V(bb, top), a / 4, c / 4, bb / 4);
+            }
+            for (int i = 0; i < poly.Length; i++)
+            {
+                Vector2 p0 = poly[i], p1 = poly[(i + 1) % poly.Length]; float len = (p1 - p0).magnitude; if (len < .3f) continue;
+                var t = (p1 - p0) / len; var n = RoadNet.Right(t); var mid = (p0 + p1) / 2;
+                batch.Box(new Vector3(mid.x, top + .25f, mid.y), Quaternion.LookRotation(new Vector3(n.x, 0, n.y)), new Vector3(len + .3f, .5f, .3f), cornice);
+            }
+            if (!small && kind == Kind.Housing) RoofClutter(bi, poly, top);
+        }
+
+        enum Kind { Housing, School, Market }
+
+        Material schoolWall;
+        Material SchoolWall()
+        {
+            if (schoolWall == null) { schoolWall = MatLib.Make(Color.white, .05f, 0f, FacadeTexture(MatLib.Hex(0xe9b25a), 11)); schoolWall.name = "PlasterSchool"; }
+            return schoolWall;
+        }
+
+        /// <summary>Raised lettering on the facade (site names from the map, "OKUL", "MARKET").</summary>
+        void NameSign(string text, Vector2 p0, Vector2 p1, Vector2 t, Vector2 n, Kind kind)
+        {
+            var mid = (p0 + p1) / 2;
+            float len = (p1 - p0).magnitude;
+            float y = kind == Kind.Market ? 4.5f : GF + .55f;
+            var holder = new GameObject("BinaAdi").transform;
+            holder.SetParent(transform, false);
+            // a TextMesh reads correctly from its parent's -z side: face the parent into the wall
+            holder.SetPositionAndRotation(new Vector3(mid.x + n.x * .2f, y, mid.y + n.y * .2f), Quaternion.LookRotation(new Vector3(-n.x, 0, -n.y)));
+            string up = text.ToUpper(new System.Globalization.CultureInfo("tr-TR"));
+            float size = Mathf.Min(kind == Kind.Housing ? .045f : kind == Kind.School ? .13f : .08f, .8f * len / (4.35f * up.Length));
+            var tm = StreetFurniture.Label(holder, up, Vector3.zero, size, kind == Kind.School ? Color.white : kind == Kind.Market ? Color.white : MatLib.Hex(0x3a2f26));
+            if (kind == Kind.School)   // white letters on a navy board, like Turkish school name boards
+                batch.Box(new Vector3(mid.x + n.x * .12f, y, mid.y + n.y * .12f), Quaternion.LookRotation(new Vector3(n.x, 0, n.y)), new Vector3(Mathf.Min(len * .8f, up.Length * size * 30f + 1f), size * 9f, .1f), MatLib.Flat(MatLib.Hex(0x1d3d7a), .4f));
+            tm.fontStyle = FontStyle.Bold;
+            if (kind == Kind.Market)   // a red board behind the white letters
+                batch.Box(new Vector3(mid.x + n.x * .12f, y, mid.y + n.y * .12f), Quaternion.LookRotation(new Vector3(n.x, 0, n.y)), new Vector3(Mathf.Min(len * .8f, up.Length * 1.2f), .9f, .1f), MatLib.Flat(MatLib.Hex(0xc8302a), .4f));
+        }
+
+        // ---------- real shops (OpenStreetMap shop/amenity points) ----------
+        readonly List<(Vector2 p, string label, bool pharmacy)> pois = new List<(Vector2, string, bool)>();
+        readonly HashSet<int> poiUsed = new HashSet<int>();
+
+        static string ShopLabel(string kind)
+        {
+            switch (kind)
+            {
+                case "pharmacy": return "ECZANE";
+                case "supermarket": return "MARKET";
+                case "convenience": return "BAKKAL";
+                case "pastry": case "bakery": return "PASTANE";
+                case "clothes": return "GİYİM";
+                case "shoes": return "AYAKKABI";
+                case "fast_food": return "DÖNER";
+                case "ice_cream": return "DONDURMA";
+                case "alcohol": return "TEKEL";
+                case "cafe": return "KAFE";
+                case "restaurant": return "LOKANTA";
+                case "hairdresser": return "KUAFÖR";
+                case "butcher": return "KASAP";
+                case "greengrocer": return "MANAV";
+                case "bank": return "BANKA";
+                default: return null;
+            }
+        }
+
+        void CollectPois()
+        {
+            pois.Clear(); poiUsed.Clear();
+            if (Map.shops == null) return;
+            foreach (var s in Map.shops)
+            {
+                var l = ShopLabel(s.kind);
+                if (l != null) pois.Add((new Vector2(s.x, s.z), l, s.kind == "pharmacy"));
+            }
+        }
+
+        /// <summary>Real shops whose point lies in front of this wall (within 16 m): bay index → (label, pharmacy).</summary>
+        List<(int bay, string label, bool pharmacy)> PoisOn(Vector2 p0, Vector2 t, Vector2 n, float len, float sp, bool facesStreet)
+        {
+            List<(int, string, bool)> l = null;
+            for (int i = 0; i < pois.Count; i++)
+            {
+                if (poiUsed.Contains(i)) continue;
+                var d = pois[i].p - p0;
+                float along = Vector2.Dot(d, t), outw = Vector2.Dot(d, n);
+                if (along < -1 || along > len + 1 || outw > 16) continue;
+                // OSM often puts the shop's point inside its building: take it on the street side wall (up to 20 m in)
+                if (outw < -3 && !(facesStreet && outw > -20)) continue;
+                poiUsed.Add(i);
+                (l ??= new List<(int, string, bool)>()).Add((Mathf.Clamp((int)(along / sp), 0, Mathf.Max(0, Mathf.FloorToInt(len / Bay) - 1)), pois[i].label, pois[i].pharmacy));
+            }
+            return l;
+        }
+
+        /// <summary>Turkish pharmacy sign: a white box with a red "E", standing out from the wall.</summary>
+        void PharmacySign(Vector3 at, Vector2 t, Vector2 n)
+        {
+            var rot = Quaternion.LookRotation(new Vector3(t.x, 0, t.y));   // board plane across the wall: seen along the street
+            batch.Box(at, rot, new Vector3(.7f, .7f, .08f), MatLib.Flat(Color.white, .4f));                 // thin along the street
+            batch.Box(at - new Vector3(n.x, 0, n.y) * .5f, Quaternion.LookRotation(new Vector3(n.x, 0, n.y)), new Vector3(.05f, .05f, .5f), frame);   // arm to the wall
+            foreach (int s in new[] { -1, 1 })
+            {
+                // the letter on each face, readable from that side (a TextMesh reads from its parent's -z side)
+                var h = new GameObject("EczaneE").transform; h.SetParent(transform, false);
+                h.SetPositionAndRotation(at + new Vector3(t.x, 0, t.y) * s * .05f, Quaternion.LookRotation(new Vector3(t.x, 0, t.y) * -s));
+                var tm = StreetFurniture.Label(h, "E", Vector3.zero, .09f, MatLib.Hex(0xd21f26));
+                tm.fontStyle = FontStyle.Bold;
+            }
+        }
+
+        /// <summary>Faces a road within 24 m; `major` = that road is a main road (shops line those).</summary>
+        bool FacesStreet(Vector2 mid, Vector2 n, out bool major)
+        {
+            major = false;
+            var probe = mid + n * 9f;
+            var e = Net.Nearest(probe, out var s, out var lat);
+            if (e == null) return false;
+            var p = RoadNet.PointAt(e, s, out _);
+            major = e.Major;
+            return (p - mid).magnitude < 24f && Vector2.Dot(p - mid, n) > 2f;
+        }
+
+        /// <returns>whether this wall faces a street</returns>
+        bool Facade(int bi, int ei, Vector2 p0, Vector2 p1, float len, Vector2 t, Vector2 n, int floors, float top, bool small,
+                    Kind kind, Material wall, int glassHex, float balStyle)
+        {
+            var n3 = new Vector3(n.x, 0, n.y);
+            var rot = Quaternion.LookRotation(n3); var glassRot = Quaternion.LookRotation(-n3);
+            Vector3 P(float u, float y, float o) { var q = (p0 + p1) / 2 + t * u + n * o; return new Vector3(q.x, y, q.y); }
+            float H(int k) => MatLib.Hash(bi * 64 + ei, k, 5151);
+            var glass = Glass(glassHex);
+            int bays = Mathf.Max(1, Mathf.FloorToInt(len / Bay));
+            float sp = len / bays;
+            if (small)
+            {
+                // kiosk / garage / shed: plain wall, one door-window
+                WallQuad(p0, p1, 0, top, wall, sp, 0, true);
+                return false;
+            }
+            bool facesStreet = FacesStreet((p0 + p1) / 2, n, out bool major);
+            var real = PoisOn(p0, t, n, len, sp, facesStreet);      // real shops of the map in front of / behind this wall
+            if (kind == Kind.Market)
+            {
+                if (real != null) RealShops += real.Count;   // the supermarket in its own building: the MARKET board
+                // supermarket / shop building: one tall glazed storey, the "MARKET" board is the name sign
+                for (int b = 0; b < bays; b++)
+                {
+                    float u = -len / 2 + sp * (b + .5f);
+                    batch.Box(P(u, 1.7f, .05f), rot, new Vector3(sp * .9f, 3.2f, .1f), shopFrame);
+                    if (facesStreet) batch.Add(MeshBatch.Quad, P(u, 1.7f, .106f), glassRot, new Vector3(sp * .82f, 3f, 1), Glass(0x8d9ba8), false);
+                }
+                WallQuad(p0, p1, 3.3f, top, wall, sp, 3.3f, true);
+                if (facesStreet && len > 8 && !marketSigned.Contains(bi)) { marketSigned.Add(bi); NameSign("MARKET", p0, p1, t, n, Kind.Market); }
+                return facesStreet;
+            }
+            // shops line the main roads; on side streets only some blocks have them; a real shop opens one anyway
+            bool street = kind == Kind.Housing && (real != null || facesStreet && (major || H(90) < .3f));
+            // ground floor: stone band; shops with signs on the street side
+            batch.Box(P(0, GF / 2, -.05f), rot, new Vector3(len + .12f, GF, .22f), stone);
+            batch.Box(P(0, GF + .07f, .02f), rot, new Vector3(len + .12f, .14f, .3f), sill);
+            for (int b = 0; b < bays; b++)
+            {
+                float u = -len / 2 + sp * (b + .5f);
+                if (street)
+                {
+                    batch.Box(P(u, 1.45f, .07f), rot, new Vector3(sp * .84f, 2.7f, .1f), shopFrame);
+                    batch.Add(MeshBatch.Quad, P(u, 1.45f, .126f), glassRot, new Vector3(sp * .76f, 2.5f, 1), Glass(GlassCols[(int)(H(b) * GlassCols.Length) % GlassCols.Length]), false);
+                    string realLabel = null; bool pharmacy = false;
+                    if (real != null) foreach (var r in real) if (r.bay == b) { realLabel = r.label; pharmacy = r.pharmacy; }
+                    int sc = pharmacy ? 0xf0f0f0 : SignCols[(int)(H(20 + b) * SignCols.Length) % SignCols.Length];
+                    batch.Box(P(u, 3.25f, .1f), rot, new Vector3(sp * .86f, .55f, .16f), MatLib.Flat(MatLib.Hex(sc), .55f));
+                    if (realLabel != null) CityBuilder.ShopSignNames[CityBuilder.ShopSigns.Count] = realLabel;
+                    CityBuilder.ShopSigns.Add((P(u, 3.25f, .18f), rot, sp * .86f, sc));
+                    if (pharmacy) PharmacySign(P(u + sp * .45f, 3.1f, .75f), t, n);
+                    else if (H(40 + b) < .3f) batch.Box(P(u, 2.85f, .72f), rot * Quaternion.Euler(10f, 0, 0), new Vector3(sp * .8f, .08f, 1.4f), MatLib.Flat(MatLib.Hex(SignCols[(int)(H(41 + b) * SignCols.Length) % SignCols.Length]), .2f));
+                    if (realLabel != null) RealShops++;
+                }
+                else
+                {
+                    batch.Add(MeshBatch.Quad, P(u, 1.9f, .06f), glassRot, new Vector3(1.2f, 1.3f, 1), glass, false);
+                    batch.Box(P(u, 1.9f, .03f), rot, new Vector3(1.36f, 1.46f, .04f), sill, false, true);
+                }
+            }
+            // upper floors: textured wall (frame + sill painted per bay/floor) and a glass pane per window
+            WallQuad(p0, p1, GF, top - .6f, wall, sp, GF, false);
+            bool balcCol = balStyle < .7f && len > 6;
+            for (int b = 0; b < bays; b++)
+            {
+                float u = -len / 2 + sp * (b + .5f);
+                bool bal = balcCol && (bays < 3 || b % 2 == 1);
+                for (int fl = 0; fl < floors; fl++)
+                {
+                    float fy = GF + fl * FH;
+                    batch.Add(MeshBatch.Quad, P(u, fy + FH * .58f, .012f), glassRot, new Vector3(sp * .38f, FH * .48f, 1), glass, false);
+                    Windows++;
+                    if (H(60 + b * 16 + fl) < .1f) batch.Box(P(u + sp * .36f, fy + FH * .45f, .18f), rot, new Vector3(.8f, .55f, .34f), acM, true, true);
+                    if (!bal) continue;
+                    float bw = sp * .88f;
+                    batch.Box(P(u, fy + .02f, .62f), rot, new Vector3(bw, .18f, 1.24f), slab);
+                    if (balStyle < .35f)
+                    {
+                        batch.Box(P(u, fy + .6f, 1.2f), rot, new Vector3(bw, 1f, .1f), SolidPanel(wall));
+                    }
+                    else
+                    {
+                        batch.Box(P(u, fy + 1.13f, 1.22f), rot, new Vector3(bw, .05f, .07f), frame, true, true);
+                        batch.Box(P(u, fy + .62f, 1.22f), rot, new Vector3(bw, .95f, .02f), Glass(0x9fb6c8));
+                    }
+                    CityBuilder.Balconies.Add((P(u, fy + .11f, 1.22f), rot, bw, balStyle < .35f));
+                    BalconyCount++;
+                }
+            }
+            return facesStreet;
+        }
+
+        readonly HashSet<int> marketSigned = new HashSet<int>();
+        /// <summary>Tests: shop boards that carry a real shop's type from the map.</summary>
+        public int RealShops;
+
+        readonly Dictionary<Material, Material> panelCache = new Dictionary<Material, Material>();
+        Material SolidPanel(Material wall)
+        {
+            if (!panelCache.TryGetValue(wall, out var m))
+            {
+                int wi = Mathf.Max(0, System.Array.IndexOf(wallMats, wall));
+                Color.RGBToHSV(MatLib.Hex(Walls[wi]), out var h, out var s, out var v);
+                m = MatLib.Flat(Color.HSVToRGB(h, s, Mathf.Min(1, v + .06f)), .1f);
+                panelCache[wall] = m;
+            }
+            return m;
+        }
+
+        /// <summary>Wall face from y0 to y1; UV: one texture tile per bay (sp) and floor (FH) above `vBase`.</summary>
+        void WallQuad(Vector2 p0, Vector2 p1, float y0, float y1, Material m, float sp, float vBase, bool plain)
+        {
+            float len = (p1 - p0).magnitude;
+            float u1 = plain ? len / 3f : len / sp, v0 = plain ? y0 / 3f : (y0 - vBase) / FH, v1 = plain ? y1 / 3f : (y1 - vBase) / FH;
+            // seen from outside: p0 is on the left
+            cells.Quad(m, V(p0, y0), V(p0, y1), V(p1, y1), V(p1, y0), new Vector2(0, v0), new Vector2(0, v1), new Vector2(u1, v1), new Vector2(u1, v0), true);
+        }
+
+        void RoofClutter(int bi, Vector2[] poly, float top)
+        {
+            var c = Vector2.zero; foreach (var p in poly) c += p; c /= poly.Length;
+            var solar = MatLib.Flat(MatLib.Hex(0x1f3550), .85f, .5f);
+            var tank = MatLib.Flat(MatLib.Hex(0xeeeeee), .6f, .3f);
+            int n = 2 + (int)(MatLib.Hash(bi, 30, 4242) * 4);
+            for (int k = 0; k < n; k++)
+            {
+                var p = c + new Vector2(MatLib.Hash(bi, 31 + k, 4242) - .5f, MatLib.Hash(bi, 41 + k, 4242) - .5f) * 10f;
+                if (!RoadNet.Inside(poly, p)) continue;
+                var r = Quaternion.Euler(0, 180, 0);   // all solar heaters face south
+                batch.Box(new Vector3(p.x, top + .9f, p.y), r * Quaternion.Euler(-34f, 0, 0), new Vector3(1.1f, .06f, 2), solar, true, true);
+                batch.Add(MeshBatch.Cyl, new Vector3(p.x, top + 1.6f, p.y + 1.1f), Quaternion.Euler(0, 0, 90), new Vector3(1f, .6f, 1f), tank, true, true);
+            }
+        }
+
+        // ---------- trees and lamps ----------
+        void TreesAndLamps()
+        {
+            var plane = Resources.Load<GameObject>("Models/Tree_Plane");
+            var cypress = Resources.Load<GameObject>("Models/Tree_Cypress");
+            var palm = Resources.Load<GameObject>("Models/Tree_Palm");
+            var turunc = Resources.Load<GameObject>("Models/Tree_Turunc");   // Adana's street tree (bitter orange)
+            var pine = Resources.Load<GameObject>("Models/Tree_Pine");       // kızılçam, the region's pine
+            // kinds: 0 çınar, 1 servi, 2 palmiye, 3 turunç, 4 kızılçam
+            var spots = new List<(Vector2 p, int kind, float s)>();
+            for (int i = 0; i + 1 < Map.trees.Length; i += 2) spots.Add((new Vector2(Map.trees[i], Map.trees[i + 1]), 0, 1.1f));
+            // park trees on a jittered grid
+            for (int pi = 0; pi < parkPolys.Count; pi++)
+            {
+                var poly = parkPolys[pi];
+                Vector2 mn = poly[0], mx = poly[0]; foreach (var p in poly) { mn = Vector2.Min(mn, p); mx = Vector2.Max(mx, p); }
+                for (float x = mn.x + 4; x < mx.x - 2; x += 9)
+                    for (float z = mn.y + 4; z < mx.y - 2; z += 9)
+                    {
+                        int hx = Mathf.RoundToInt(x), hz = Mathf.RoundToInt(z);
+                        if (MatLib.Hash(hx, hz, 61) > .45f) continue;
+                        var p = new Vector2(x + (MatLib.Hash(hx, hz, 62) - .5f) * 5, z + (MatLib.Hash(hx, hz, 63) - .5f) * 5);
+                        // parks: kızılçam groves, çınar, some servi
+                        float hk = MatLib.Hash(hx, hz, 64);
+                        if (RoadNet.Inside(poly, p)) spots.Add((p, hk < .4f ? 4 : hk < .8f ? 0 : 1, (hk < .4f ? .85f : 1f) + MatLib.Hash(hx, hz, 65) * .4f));
+                    }
+            }
+            // street trees on the sidewalks (palms on the boulevard), lamps on the kerb
+            var pole = MatLib.Flat(MatLib.Hex(0x3b4048), .6f, .5f);
+            var lampM = MatLib.Emissive(Color.white, MatLib.Hex(0xfff3c8), .4f);
+            foreach (var e in Net.Edges)
+            {
+                float s0 = Net.Nodes[e.a].radius + 8, s1 = e.len - Net.Nodes[e.b].radius - 8;
+                float hw = e.width / 2;
+                for (float s = s0; s < s1; s += 11)
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        int hs = e.id * 1000 + (int)s * 2 + (side > 0 ? 1 : 0);
+                        if (MatLib.Hash(hs, 1, 71) > (e.Major ? .65f : .55f)) continue;
+                        var p = RoadNet.PointAt(e, s, out var t) + RoadNet.Right(t) * side * (hw + 1.5f);
+                        // boulevards: palms and çınar; side streets: rows of turunç (some çınar)
+                        float hk = MatLib.Hash(hs, 2, 71);
+                        int kind = e.Major ? (hk < .5f ? 2 : 0) : (hk < .8f ? 3 : 0);
+                        spots.Add((p, kind, kind == 3 ? .9f + MatLib.Hash(hs, 3, 71) * .25f : .85f + MatLib.Hash(hs, 3, 71) * .3f));
+                    }
+                float step = e.Major ? 26 : 34;
+                for (float s = s0 - 4; s < s1 + 4; s += step)
+                {
+                    int side = e.Major || ((int)(s / step) % 2 == 0) ? 1 : -1;
+                    for (int k = 0; k < (e.Major ? 2 : 1); k++, side = -side)
+                    {
+                        var p = RoadNet.PointAt(e, s, out var t); var r = RoadNet.Right(t) * side;
+                        var at = p + r * (hw + .5f);
+                        if (InsideBuilding(at)) continue;
+                        var basePos = new Vector3(at.x, Kerb, at.y);
+                        var head = basePos + Vector3.up * 6.6f - new Vector3(r.x, 0, r.y) * 1.2f;
+                        batch.Add(MeshBatch.Cyl, basePos + Vector3.up * 3.3f, Quaternion.identity, new Vector3(.16f, 3.3f, .16f), pole);
+                        batch.Box((basePos + Vector3.up * 6.6f + head) / 2, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.08f, .08f, 1.25f), pole);
+                        batch.Box(head - Vector3.up * .05f, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.32f, .14f, .7f), lampM);
+                        CityBuilder.StreetLamps.Add(head - Vector3.up * .2f);
+                        CamObstacles.Segments.Add((new Vector3(at.x, 0, at.y), basePos + Vector3.up * 6.8f, .55f));
+                        CamObstacles.Segments.Add((basePos + Vector3.up * 6.6f, head, .6f));
+                        Lamps++;
+                    }
+                }
+            }
+            foreach (var (p, kind, s) in spots)
+            {
+                if (InsideBuilding(p) || OnRoad(p, 1.2f)) continue;
+                var prefab = kind == 0 ? plane : kind == 1 ? cypress : kind == 2 ? palm : kind == 3 ? (turunc ?? plane) : (pine ?? plane);
+                if (prefab == null) continue;
+                if (kind == 3) { Turunc++; if (Turunc == 12) SampleTurunc = p; }
+                else if (kind == 4) { Pines++; if (Pines == 5) SamplePine = p; }
+                var go = Instantiate(prefab, new Vector3(p.x, OnSidewalk(p) ? Kerb : .04f, p.y), Quaternion.Euler(0, MatLib.Hash(Mathf.RoundToInt(p.x * 7), Mathf.RoundToInt(p.y * 7), 66) * 360, 0), transform);
+                // no two alike: a little taller or squatter per tree
+                float hy = .88f + MatLib.Hash(Mathf.RoundToInt(p.x * 5), Mathf.RoundToInt(p.y * 5), 67) * .3f;
+                go.transform.localScale = new Vector3(s, s * hy, s);
+                // camera keep-out: only the crown's core, the boulevard median trees stand right next to the lanes
+                // (the grid's 2.6 m radius pulled the chase camera onto the dolmuş roof all along 80. Yıl Caddesi)
+                CityBuilder.TreeCanopies.Add(new Vector3(p.x, p.y, (kind == 1 ? .7f : kind == 3 ? 1.1f : 1.6f) * s));
+                Trees++;
+            }
+        }
+
+        bool InsideBuilding(Vector2 p) { foreach (var poly in BuildingPolys) if (RoadNet.Inside(poly, p)) return true; return false; }
+
+        // ---------- parked cars ----------
+        readonly List<(Vector2 p, float r)> reserved = new List<(Vector2, float)>();
+        /// <summary>No parked car within r of p (stop kerbs, the bus start).</summary>
+        public void ReserveKerb(Vector2 p, float r) => reserved.Add((p, r));
+        public int Parked;
+
+        /// <summary>
+        /// Cars, vans and pickups parked along both kerbs of two-way side streets (the parking strips), with gaps,
+        /// clear of junctions, crossings and stops. Merged per material into a few meshes (they never move);
+        /// one plain box collider each so the dolmuş can scrape them.
+        /// </summary>
+        public void BuildParking(Vector2 busStart)
+        {
+            ReserveKerb(busStart, 15f);
+            string[] names = { "Models/Car", "Models/Van", "Models/Pickup" };
+            // One renderer per model part, all sharing the model's meshes: the GPU Resident Drawer instances them.
+            // (Merging copied every car's vertices: 1288 cars = 10 M vertices, ~0,5 GB on the 1 km map.)
+            var parts = new List<(Mesh mesh, Matrix4x4 m, Material[] mats)>[3];
+            var dims = new[] { new Vector3(1.85f, 1.5f, 4.4f), new Vector3(1.9f, 1.95f, 4.7f), new Vector3(1.9f, 1.85f, 5.1f) };
+            for (int k = 0; k < 3; k++)
+            {
+                var pf = Resources.Load<GameObject>(names[k]);
+                parts[k] = new List<(Mesh, Matrix4x4, Material[])>();
+                if (pf == null) continue;
+                var root = pf.transform.worldToLocalMatrix;
+                foreach (var mf in pf.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var mr = mf.GetComponent<MeshRenderer>(); var mesh = mf.sharedMesh;
+                    if (mr == null || mesh == null) continue;
+                    parts[k].Add((mesh, root * mf.transform.localToWorldMatrix, mr.sharedMaterials));
+                }
+            }
+            if (parts[0].Count == 0) return;
+            int[] cols = { 0xd7dde3, 0x2e3440, 0xa33a32, 0x3a6ea5, 0xf0f0f0, 0x4d5a45, 0x8a8f96, 0x1f2a44, 0x6b1f2a, 0xf2f2ef };
+            var paintCache = new Dictionary<(Material, int), Material>();
+            Material Paint(Material src, int hex)
+            {
+                if (!paintCache.TryGetValue((src, hex), out var m)) { m = new Material(src) { name = src.name }; MatLib.SetColor(m, MatLib.Hex(hex)); paintCache[(src, hex)] = m; }
+                return m;
+            }
+            // per (model part, colour) material arrays, shared by every car of that colour
+            var matCache = new Dictionary<(Material[], int), Material[]>();
+            Material[] Mats(Material[] src, int hex)
+            {
+                if (matCache.TryGetValue((src, hex), out var a)) return a;
+                a = new Material[src.Length];
+                for (int i = 0; i < src.Length; i++)
+                    a[i] = src[i] != null && src[i].name.ToLowerInvariant().StartsWith("paint") ? Paint(src[i], hex) : src[i];
+                return matCache[(src, hex)] = a;
+            }
+            var carRoot = new GameObject("ParkedCars").transform; carRoot.SetParent(transform, false);
+            var colRoot = new GameObject("ParkedColliders").transform; colRoot.SetParent(transform, false);
+            foreach (var e in Net.Edges)
+            {
+                if (e.parking <= 0) continue;
+                float s0 = Net.Nodes[e.a].radius + 7, s1 = e.len - Net.Nodes[e.b].radius - 7;
+                for (int side = -1; side <= 1; side += 2)
+                    for (float s = s0; s < s1; s += 5.8f)
+                    {
+                        int h = e.id * 4096 + (int)(s * 2) * 2 + (side > 0 ? 1 : 0);
+                        if (MatLib.Hash(h, 1, 5353) > .42f) continue;                       // gaps
+                        var c = RoadNet.PointAt(e, s, out var t);
+                        var dir = side > 0 ? t : -t;                                        // parked facing that side's traffic
+                        var p = c + RoadNet.Right(t) * side * (e.width / 2 - 1.15f);
+                        bool skip = false;
+                        foreach (var r in reserved) if ((r.p - p).sqrMagnitude < r.r * r.r) { skip = true; break; }
+                        foreach (var z in Zebras) if ((z.p - p).sqrMagnitude < 7f * 7f) { skip = true; break; }
+                        if (skip) continue;
+                        float hk = MatLib.Hash(h, 2, 5353);
+                        int kind = hk < .12f && parts[1].Count > 0 ? 1 : hk < .2f && parts[2].Count > 0 ? 2 : 0;
+                        int col = cols[(int)(MatLib.Hash(h, 3, 5353) * cols.Length) % cols.Length];
+                        var rot = Quaternion.Euler(0, Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg + (MatLib.Hash(h, 4, 5353) - .5f) * 4f, 0);
+                        var M = Matrix4x4.TRS(new Vector3(p.x, .02f, p.y), rot, Vector3.one);
+                        foreach (var part in parts[kind])
+                        {
+                            var pm = M * part.m;
+                            var pg = new GameObject("ParkedPart") { layer = MeshBatch.DetailLayer };   // culled with the other detail
+                            pg.transform.SetParent(carRoot, false);
+                            pg.transform.SetPositionAndRotation(pm.GetPosition(), pm.rotation);
+                            pg.transform.localScale = pm.lossyScale;
+                            pg.AddComponent<MeshFilter>().sharedMesh = part.mesh;
+                            pg.AddComponent<MeshRenderer>().sharedMaterials = Mats(part.mats, col);
+                        }
+                        var go = new GameObject("Parked"); go.transform.SetParent(colRoot, false);
+                        go.transform.SetPositionAndRotation(new Vector3(p.x, .05f + dims[kind].y / 2, p.y), rot);
+                        go.AddComponent<BoxCollider>().size = dims[kind];
+                        Parked++;
+                    }
+            }
+        }
+
+        /// <summary>Inside a building or within `pad` metres of one of its walls.</summary>
+        public bool InsideBuildingPad(Vector2 p, float pad)
+        {
+            foreach (var poly in BuildingPolys)
+            {
+                if (RoadNet.Inside(poly, p)) return true;
+                for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+                {
+                    var a = poly[j]; var d = poly[i] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-6f) continue;
+                    var q = a + d * Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
+                    if ((p - q).sqrMagnitude < pad * pad) return true;
+                }
+            }
+            return false;
+        }
+
+        bool OnRoad(Vector2 p, float pad)
+        {
+            var e = Net.Nearest(p, out _, out var lat);
+            return e != null && Mathf.Abs(lat) < e.width / 2 + pad;
+        }
+
+        bool OnSidewalk(Vector2 p)
+        {
+            var e = Net.Nearest(p, out _, out var lat);
+            return e != null && Mathf.Abs(lat) < e.width / 2 + SW;
+        }
+
+        /// <summary>Bus spawn: right lane of the longest stretch of the named road, mid-way, facing a→b.</summary>
+        public void SpawnOn(string road, out Vector2 pos, out float heading)
+        {
+            // the named road's segment (at least 40 m long) whose middle is closest to the map centre:
+            // the longest segment sat at the edge of the 1 km extract, in empty fields
+            RoadNet.Edge best = null; float bestD = float.MaxValue;
+            foreach (var e in Net.Edges)
+            {
+                if (e.name != road || e.len < 40) continue;
+                float d = RoadNet.PointAt(e, e.len / 2, out _).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = e; }
+            }
+            if (best == null) best = Net.Edges[0];
+            var p = RoadNet.PointAt(best, best.len / 2, out var t);
+            pos = p + RoadNet.Right(t) * best.DriveLane;
+            heading = Mathf.Atan2(t.x, t.y);
+        }
+    }
+
+    /// <summary>Hand-built meshes merged per (material, 60 m cell), like MeshBatch but for arbitrary quads/triangles.</summary>
+    public class CellMeshes
+    {
+        const float Cell = 60f;
+        class B { public Material m; public bool shadows; public int cx, cz; public readonly List<Vector3> v = new List<Vector3>(); public readonly List<Vector2> uv = new List<Vector2>(); public readonly List<int> t = new List<int>(); }
+        readonly Dictionary<(Material, int, int, bool), B> map = new Dictionary<(Material, int, int, bool), B>();
+
+        B Get(Material m, Vector3 at, bool shadows)
+        {
+            int cx = Mathf.FloorToInt(at.x / Cell), cz = Mathf.FloorToInt(at.z / Cell);
+            var k = (m, cx, cz, shadows);
+            if (!map.TryGetValue(k, out var b)) { b = new B { m = m, shadows = shadows, cx = cx, cz = cz }; map[k] = b; }
+            return b;
+        }
+
+        /// <summary>a→b→c→d clockwise as seen from the front.</summary>
+        public void Quad(Material m, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector2 ua, Vector2 ub, Vector2 uc, Vector2 ud, bool shadows)
+        {
+            var B = Get(m, (a + c) / 2, shadows); int i = B.v.Count;
+            B.v.Add(a); B.v.Add(b); B.v.Add(c); B.v.Add(d);
+            B.uv.Add(ua); B.uv.Add(ub); B.uv.Add(uc); B.uv.Add(ud);
+            B.t.Add(i); B.t.Add(i + 1); B.t.Add(i + 2); B.t.Add(i); B.t.Add(i + 2); B.t.Add(i + 3);
+        }
+
+        /// <summary>a→b→c clockwise as seen from the front.</summary>
+        public void Tri(Material m, Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc)
+        {
+            var B = Get(m, (a + b + c) / 3, false); int i = B.v.Count;
+            B.v.Add(a); B.v.Add(b); B.v.Add(c); B.uv.Add(ua); B.uv.Add(ub); B.uv.Add(uc);
+            B.t.Add(i); B.t.Add(i + 1); B.t.Add(i + 2);
+        }
+
+        public void Flush(Transform parent, string name)
+        {
+            foreach (var b in map.Values)
+            {
+                var mesh = new Mesh { indexFormat = IndexFormat.UInt32, name = $"{name}_{b.m.name}_{b.cx}_{b.cz}" };
+                mesh.SetVertices(b.v); mesh.SetUVs(0, b.uv); mesh.SetTriangles(b.t, 0);
+                mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.RecalculateBounds();
+                if (Application.isPlaying) mesh.UploadMeshData(true);
+                var go = new GameObject(mesh.name);
+                go.transform.SetParent(parent, false);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = b.m;
+                r.shadowCastingMode = b.shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                go.isStatic = true;
+            }
+            map.Clear();
+        }
+    }
+}

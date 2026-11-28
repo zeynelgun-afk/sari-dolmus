@@ -1,0 +1,57 @@
+# Sarı Dolmuş
+
+3D dolmuş sürme oyunu. Üç parça:
+- `unity/SariDolmus/`: **asıl geliştirme burada.** Unity 6 (6000.6.9f1) + URP 17.6 + yeni Input System, C#.
+- `blender/`: modelleri kodla üreten bpy scriptleri (dolmuş, otomobil, ağaçlar); FBX'leri `unity/SariDolmus/Assets/Resources/Models/` içine yazar.
+- `index.html`: eski tarayıcı sürümü (Three.js r160, tek dosya). Hâlâ çalışır ama artık referans değil; yeni özellik buraya eklenmez.
+
+Alt klasörlerin kendi notları var: [unity/CLAUDE.md](unity/CLAUDE.md), [blender/CLAUDE.md](blender/CLAUDE.md). Yol haritası ve durum: [docs/GERCEKCILIK_PLANI.md](docs/GERCEKCILIK_PLANI.md). Repo araştırması: [docs/ARASTIRMA.md](docs/ARASTIRMA.md).
+
+## Komutlar
+- C# hızlı derleme kontrolü (lisans ya da kapalı editör gerekmez): `powershell -ExecutionPolicy Bypass -File tools/compile-check.ps1` → `COMPILE OK`. Bir C# değişikliğini bitmiş saymadan önce çalıştır.
+- Unity editör açıkken bile çalışan testler (projenin `%TEMP%` altındaki kopyası üzerinde):
+  - gerçek Unity derlemesi: `tools/unity-test.ps1 compile`
+  - otomatik oyun testi, ekran görüntüsü ve telemetri: `tools/unity-test.ps1 shots <MUTLAK_klasör>`
+  - yeni bir modeli asıl projeye koymadan denemek: `-Overlay "<mutlak.fbx>=Assets/Resources/Models/Dolmus.fbx"` (kullanıcı Play modundayken asset değiştirmek oturumunu bozar)
+  - ışık bake: `tools/unity-test.ps1 method SariDolmus.EditorTools.CityBake.BuildAndBake`
+- Modelleri üret: `powershell -ExecutionPolicy Bypass -File blender/build_all.ps1`
+- Gerçek harita: ham OSM `data/osm/huzurevleri.osm.json` → `tools/osm-convert.ps1` → `Assets/Resources/Map/Huzurevleri.json`. Ayrıntı: `docs/HARITA_OSM.md`. Veri ODbL; atıf zorunlu.
+  - Overpass sorgularında sayıları `InvariantCulture` ile yaz; Türkçe ondalık virgülü 400 hatası verdi.
+  - Overpass yanıtını `Invoke-WebRequest ... .Content` ile kaydetme: charset başlığı olmadığı için Latin-1 okuyor, adlar "80. YÄ±l Caddesi" diye bozuluyor (dolmuş başlangıç yolunu bulamadı). `-OutFile` ile bayt olarak kaydet ya da `RawContentStream`'i UTF-8 çöz.
+- Seslendirme (Windows "Tolga" tr-TR sesi, çevrimdışı): `tools/make-voices.ps1` → `Assets/Resources/Voice/<anahtar>_<n>.wav`. Türkçe karakter içeren `.ps1` dosyaları **BOM'lu UTF-8** kaydedilmeli; Windows PowerShell 5.1 BOM'suz dosyayı ANSI okuyup metni bozuyor.
+- Web sürümü: `npx serve .` → http://localhost:3000
+- Windows kurulumu:
+  - derleme (kopya projede, editör açık olabilir): `$env:SD_BUILD_OUT='<MUTLAK>\Build\SariDolmus'; tools/unity-test.ps1 method SariDolmus.EditorTools.BuildWindows.Build` (çıktı yolu ortam değişkeniyle verilir; `-File` ile çağrılan betiğe dizi argüman geçmiyor). İlk derleme shader'lar yüzünden ~11 dk.
+  - tek dosya kurulum: `tools/make-installer.ps1` → `dist/SariDolmus_Kurulum_<sürüm>.exe` (Windows'un IExpress'i; kullanıcı klasörüne kurar, yönetici gerekmez, Uygulamalar listesinde kaldırıcı var; `/Q` sessiz kurar)
+  - sürüm tek yerde: `GameVersion.Current` (`Assets/Scripts/Core/GameSettings.cs`); menülerde görünür, derleme `bundleVersion`'a yazar
+  - yayın + otomatik güncelleme: `tools/release.ps1 -Version x.y.z` (git + `gh` gerekir, `GameVersion.UpdateRepo` dolu olmalı). Kurulu oyun açılışta GitHub'daki son sürümü denetler, menüde "Güncelle" çıkar, kurulum dosyasını indirip sessizce kurar.
+  - kurulu oyunu test etmek: `Build\SariDolmus\SariDolmus.exe -sdShots <MUTLAK_klasör>` (AutoShot oyuncuda da çalışır)
+    - Oyun, kullanıcının son ekran ayarıyla açılır (`HKCU\Software\SariDolmus\Sari Dolmus`, şu an 2880×1659); ölçümler buna göre değişir.
+    - `-screen-width/-height/-fullscreen` argümanları bu kayda yazılır; testten sonra eski değerleri geri koy.
+
+## MCP
+- **blender** (`mcp-for-blender`): local scope'ta kayıtlı, telemetri kapalı. Blender açılıp N paneli → "MCP for Blender" → sunucu başlatılmalı (port 9876). Tekrarlanabilir modeller yine `blender/make_*.py` içine yazılır; MCP sadece deneme ve kontrol için.
+- **UnityMCP** (`com.coplaydev.unity-mcp` 10.3.0, OpenUPM): `http://127.0.0.1:8090/mcp`.
+  - Port 8080 bu makinede başka bir program ("AgentService") tarafından kullanılıyor. Unity'nin MCP ayarları (port 8090, açılışta otomatik başlatma) `BatchTools.SetupMcp` ile ya da doğrudan kayıt defterine yazıldı; proje açılınca sunucu kendiliğinden başlar.
+  - Unity'deki "Configure Claude Code" düğmesine basma: kaydı yanlış klasöre yazıyor.
+  - MCP araçları, kayıttan sonra açılan yeni bir Claude oturumunda görünür.
+- uv'nin Python indirmesi bu makinede bozuk. `uvx`'i `--python <uv\python\cpython-3.12.16...\python.exe>` ve `UV_PYTHON_DOWNLOADS=never` ile çalıştır.
+
+## Kurallar
+- Arayüz metinleri Türkçe, kod yorumları İngilizce.
+- Harici asset dosyası yok: dokular, sesler ve modeller kodla üretilir. CC0 asset indirmek kullanıcı onayı ister; kaynağı ve lisansı `docs/` altına not edilir.
+- GPL lisanslı repolardan kod kopyalama; MIT/Apache/BSD/Zlib/CC0 olanlar uygun.
+- `.unity`, `.prefab`, `.asset`, `.meta` YAML dosyalarını elle düzenleme. Ayarları koddan uygula (`Assets/Editor/RenderSetup.cs`), sahneyi Editor script'iyle kur (`CityBake.cs`).
+
+## Tuzaklar
+- `Rng` sabit tohumlu (seed=11) ve şehir düzenini belirliyor. Mevcut çağrıların arasına yeni `Rng` çağrısı ekleme. Yeni rastgele yerleşim gerekiyorsa `MatLib.Hash(x, y, seed)` kullan (sokak mobilyası, sinyal ofsetleri, normal map'ler böyle).
+- Eksenler: Unity'de araç `+Z` ileri, `+X` sağ; kapı sağda, trafik sağdan akar (`Traffic.LANE = -3.4`). Blender'da ön `+Y`, sağ `+X`. Bu eşleme AutoShot testiyle doğrulandı.
+- `CityBuilder` çıktısını değiştirdiysen (bina, doku, ağaç, park eden araç) bake'i tekrar çalıştır; sahnedeki `CityBaked` kopyası eski kalır.
+- Para birimi HUD'da "TL" yazılıyor, çünkü Unity'nin varsayılan fontunda ₺ glifi yok.
+- Türkçe metin içeren BOM'suz bir dosyayı Windows PowerShell 5.1'de `Get-Content | Set-Content` ile düzenleme. Dosyayı ANSI okuyup "İ/Ş/Ğ"yi bozuyor (FacadeLife.cs'de yaşandı). Edit aracını kullan.
+
+## Bilinen eksikler
+- Kullanıcı oynayıp geri bildirim veriyor; doğrulama ağırlıkla AutoShot görüntüleri ve telemetriyle yapılıyor. HUD (IMGUI) batch görüntülerinde görünmüyor.
+- `Assets/Generated` (bake çıktısı) ~270 MB, çünkü mesh'ler YAML metin olarak kaydediliyor. Diskte yer kaplıyor ama RAM'de yükü yok; `CityBake` ile yeniden üretilebilir.
+- Yayalar trafikle fiziksel olarak çarpışmıyor (sadece yaya geçidinde arabalar onları bekliyor). Sol dönüşte karşıdan gelen araca yol verme yok.
+- Gece ışığı için bake edilmiş bir gece senaryosu yok; APV gündüz bake'i `ProbeVolumesOptions.intensityMultiplier` ile karartılıyor.

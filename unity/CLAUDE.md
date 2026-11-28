@@ -1,0 +1,188 @@
+# Unity projesi (unity/SariDolmus)
+
+Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeInputHandler: 1`). Editör: `C:\Program Files\Unity\Hub\Editor\6000.6.9f1\Editor\Unity.exe`.
+
+## Doğrulama
+- Hızlı: repo kökünde `tools/compile-check.ps1`. Inp.cs'in legacy-input dalını derler, `Library/ScriptAssemblies` altındaki paket DLL'lerini referans alır.
+- Gerçek Unity derlemesi ve oyun testi `tools/unity-test.ps1` ile proje kopyasında yapılır (editör açık olabilir):
+  - `shots <klasör>` → `Scripts/Debug/AutoShot.cs` çalışır ve şunları yapar:
+    - fizik telemetrisi: dinlenme, 0–60 km/s, 60→0 fren, tam kilit yarıçapı
+    - yön kontrolleri: kapı sağda, `left-lane=0`
+    - ~19 ekran görüntüsü (gündüz, iç mekân, akşam, gece, yağmur, mağaza)
+    - mağaza: satın alma, aç/kapa dondurma, tüm performans kademe 3'te 0–60 / 60–0
+    - performans satırı
+  - `[AutoShot]` log satırlarını ve PNG'leri kontrol et.
+  - Çekimler geçmişi olmayan ayrı bir kamerayla, hareket bulanıklığı kapalıyken alınır. Kamerayı ışınladığımız için TAA/STP ve motion blur aksi hâlde görüntüyü bulandırıyor.
+  - Log'daki `SearchDatabase` `ArgumentOutOfRangeException` ve D3D12Fence uyarıları zararsız.
+- Oynamak: `Assets/Scenes/SampleScene.unity` → Play.
+  - Sahnede bake edilmiş `CityBaked` varsa `Game`, şehri sadece veri olarak kurar (`CityBuilder.Build(false)`); yoksa her şeyi koddan kurar.
+
+## Sistemler (Assets/Scripts)
+- `Game.cs`: giriş noktası.
+  - Kurulum sırası: ışık → şehir → çarpışma kutuları → otobüs → trafik → görev → yayalar → sokak mobilyası → kamera → post FX → ses → atmosfer.
+  - Duraklatma ve harita `Time.timeScale = 0` ile yapılıyor.
+- **Fizik** (`Vehicle/BusController.cs`):
+  - Rigidbody + 4 raycast yay-amortisör (100 Hz), brush tarzı lastik ve sürtünme dairesi.
+  - Karsan J10 sınıfı değerler (2026-11-27'den beri; önce Sprinter 319 CDI idi): 2,3 L 96 hp / 240 Nm tork eğrisi, 5 ileri kendiliğinden vites (gerçeği düz vites; oranlar tahmin), 2,7 t, düz ön (CdA ≈ 1,9). Ackermann direksiyon, ABS, ESC. Ağırlık yolcu sayısıyla artar. AutoShot 0–60 ≈ 10 s.
+  - Model düz burunlu (J9/J10): ön tampon z ≈ 3,3, ön cam z ≈ 2,9, kokpit eski yerinden 0,45 m önde. Çarpışma kutusu, yaya çarpma sınırı (`Game`), kapıdan dolaşma noktası (`Mission.Around`), güzergâh tabelası ve saçak konumu (`BusModel`) buna göre.
+  - Y tuşu `ArcadeAssist`'i açar (daha fazla tutuş ve ESC). Dışa açık alanlar eski API ile aynı (X, Z, H, V, Steer, Slide…).
+  - Görseldeki tekerlek yarıçapı 0,42 m; gerçek 245/65 R17 0,375 m. Fizik görsel tekerleği takip ediyor.
+- **Dünya:** zemin + `City.Rects` başına duvar kutusu (`Game.BuildColliders`). Trafik arabaları kinematik Rigidbody; `TrafficCarRef` çarpışmada `stun` uygular.
+- **Kamera** (`CameraRig`):
+  - yay-amortisörlü takip, hıza göre ileri bakma ve görüş açısı
+  - çarpışmada Perlin sarsıntısı
+  - iç kamerada viraj ve frenle kafa eğilmesi
+  - bina (+1,7 m) ve ağaç tepesi kaçınması
+- **Ses** (`BusAudio`): motor sesi yüklü/yüksüz döngü + devir ile perde; turbo, lastik, rüzgâr, kayma, kapı, bozuk para; iç kamerada listener low-pass; trafik araçlarında Doppler'li 3D uğultu. Hepsi sentez.
+  - Sokak hayatı (2026-11-28):
+    - İçeride yolcu mırıltısı; yolcu sayısıyla artar.
+    - Kapı açılınca low-pass 2,6 kHz'den 9 kHz'e açılır, sokak içeri girer.
+    - Gündüz ve kuru havada martı.
+    - Yaz/bahar gecelerinde cırcır böceği.
+    - Yakındaki arabalardan ara sıra korna.
+    - Duran dolmuşun arkasında 4 s bekleyen araba (kırmızı ışık değilse) korna çalar: `Traffic` → `BusAudio.CarHonk`.
+  - Tek seferlik sokak sesleri 4 kaynaklık havuzdan çalar.
+  - AutoShot `street sounds` satırı.
+- **Trafik** (`World/Traffic.cs`):
+  - IDM takip modeli; kırmızı ve sarı ışık sanal öndeki araç gibi davranır; karşıdan geçen yayalara yol verilir.
+  - İki fazlı sinyaller; ofsetler `Hash` ile belirlenir.
+  - Otobüs kırmızıda geçerse −50 TL.
+  - Araç çeşidi (2026-11-28):
+    - Taksi %25 (eskisi gibi `Rng`).
+    - Kalan araçlarda `Hash(k, 1, 6060)` ile ~%14 panelvan (çoğu beyaz) ve ~%10 kamyonet (yarısı mavi). Model: `Resources/Models/Van`, `Pickup`.
+    - Uzunluk `Car.len` takip mesafesine, çarpışma kutusuna ve yaya itmesine (`WalkObstacles`) girer.
+    - `Rng` çağrı sırası değişmedi.
+    - AutoShot `traffic mix` satırı ve `24_traffic_*` görüntüleri.
+  - Sinyal (2026-11-28):
+    - Araçlar kavşağa ~30 m kala nereye döneceğini seçip sinyal verir; dönüş bitince söner. Sola dönüp karşıdan geleni beklerken de yanar.
+    - Hayali şehirde seçim eskiden çizgide yapılan `Rng.Int` çağrısının öne alınmış hâli (çalışma anı; şehir düzenine etkisi yok). Gerçek haritada `PrePick`.
+    - Lambalar: köşelerde dört küçük amber kutu, ortak malzeme, sadece `renderer.enabled` değişir.
+    - AutoShot `signalling` sayıları.
+- **Duraklar** (`People/StopModel.cs`, her iki harita):
+  - Camlı sığınak: arka direkler, mavi ad şeridi (durak adı), bank, ışıklı reklam panosu, yan cam, çöp kutusu.
+  - Trafiğe bakan "DURAK" levhası; gerçek haritada altında "İTİMAT 4" plakası.
+  - Sarı bordür, şeritte sarı duruş kutusu, yola yazılmış "DURAK".
+  - Parçalar tek MeshBatch'te birleşir.
+- **Dolmuş rengi:** fabrika beyazı (Karsan J10 standart beyaz, mağazada 0. boya). "Klasik dolmuş sarısı" listenin sonunda, 300 TL; kayıtlı seçimlerin sırası kaymasın diye sona eklendi.
+- **3D yazılar** (`Resources/Shaders/Text3D.shader`):
+  - Tüm TextMesh'ler (tabela, durak, güzergâh) bu shader'la çizilir.
+  - Yerleşik "GUI/Text Shader"ın derinlik testi genel `unity_GUIZTestMode` değişkeninden gelir ve IMGUI (HUD) bunu her karede Always yapar; yazılar duvarların ve aracın içinden görünüyordu.
+- **Gerçek harita: Huzurevleri, Adana** (`docs/HARITA_OSM.md`):
+  - Sahne `Assets/Scenes/Huzurevleri.unity`; `Editor/MapScene.Create` kurar ve build listesine ekler.
+  - `Game.Osm` sahne adından gelir. `GameSettings.Map` seçilen haritanın sahnesine geçer; varsayılan 0 = Huzurevleri.
+  - Veri: `tools/osm-convert.ps1` → `Resources/Map/Huzurevleri.json`. Okuma `Core/RoadNet.cs` (MapData + yol grafiği, üçgenleme), kurulum `World/OsmCity.cs`.
+  - Sistemlerin OSM kolları: `Traffic.Osm.cs`, `Pedestrians.Osm.cs`, `Mission.OsmStops`, kamera duvar sphere-cast'i (katman 9).
+  - `StreetFurniture` ve `RoadDetails` sadece hayali şehirde.
+  - Test: `tools/unity-test.ps1 shots <dir> -Extra '-sdMap','Huzurevleri'`. AutoShot `OsmShots` dizisini çalıştırır (`osm_*` görüntüleri, trafik/yaya satırları).
+  - Ağaçların kamera bölgesi dar (1,6 m): bulvar ortasındaki ağaçlar şeride yakın, geniş bölge kamerayı dolmuşun tavanına çekiyordu.
+- **Cephe hayatı** (`World/FacadeLife.cs`, çalışma anında, bake'e girmez):
+  - `CityBuilder` dükkân tabelalarının ve balkonların yerini `ShopSigns` / `Balconies` listelerine yazar; `Rng`'ye dokunmaz.
+  - Tabelaların ~%88'inde Türkçe dükkân adı (TextMesh, detail katmanı).
+  - Balkonların ~%16'sında çamaşır ipi, ~%18'inde çanak anten (hepsi aynı yöne bakar), ~%22'sinde (parmaklıklı olanlarda) sardunya saksıları.
+  - Maliyet: ~1 ms/kare ve ~45 MB GPU. Yuvarlak parçalarda `Person.LowSphere` kullan; Unity küresi (515 köşe) ilk sürümde +2 ms ve +200 MB getirmişti.
+  - AutoShot `facades` satırı, `25_facades*` görüntüleri.
+- **Sinyaller** (`Vehicle/TurnSignals.cs`, 2026-11-28):
+  - Tuşlar: Z sol, X sağ, F dörtlü. Dakikada ~83 yanıp sönme.
+  - Lambalar: modelin amber camlarının üstüne Unity'de ince parlak kutular kurulur (ön, yan tekrarlayıcı, arka). Modeldeki `Amber` malzemesi bütün amber parçalarda ortak olduğu için yan yan yakılamıyor. Konumlar `make_dolmus.py`'deki `FrontIndicator` / `Marker` / `Indicator`'dan alındı; onları taşırsan burayı da güncelle.
+  - Geceleri yanan tarafta küçük bir nokta ışığı yola vurur.
+  - Röle sesi sentezle üretiliyor: yanarken "tik", sönerken "tak".
+  - HUD'da hız göstergesinin üstünde yeşil oklar; dörtlüde "DÖRTLÜ" yazısı.
+  - Gerçek kol gibi kendi söner: direksiyon sinyal yönüne çevrilip (|Steer| > 0,2 rad) düzelince (< 0,04).
+  - AutoShot `signals:` / `hazard:` satırları, `26_hazard_night` görüntüsü.
+- **Hayali şehirde ağaç çeşidi:** cadde çınarlarının ~%35'i turunç, park çınarlarının ~%30'u kızılçam (`CityBuilder.BuildTrees`, `Hash(x*4, z*4, 8181)`; `Rng` sırası değişmedi). Bake 2026-11-28'de yenilendi.
+- **Gece gösterge ışığı ve lens kiri:** farlar yanınca gösterge işaretleri, ibreler ve ekranlar parlar, göstergenin üstünde sıcak küçük bir ışık yanar (`BusModel.SetNightGlow`, `Atmosphere` çağırır). Bloom'a kodla üretilmiş lens kiri dokusu eklendi (`Game.LensDirtTexture`); sadece parlak ışıkların çevresinde görünür.
+- **Ön cam** (`Vehicle/Windscreen.cs`):
+  - Yağmurda damla, karda kar tanesi birikir; hız arttıkça daha çok düşer.
+  - İki tandem silecek, Unity'de kutulardan kurulur ve yağış varken 1,5 s'de bir 95° süpürür. Süpürdükleri dilim temizlenir; yağış bitince cam yavaşça kurur.
+  - Doku 256×128, CPU'da güncellenir, en fazla 30 Hz yüklenir. Kuru ve yağışsız havada hiç çalışmaz.
+  - Cam geometrisi `make_dolmus.py` WS_* değerlerinden alınır. Ön camı değiştirirsen `Windscreen` sabitlerini de güncelle.
+  - AutoShot `windscreen` satırı, `11c/11d` görüntüleri.
+- **Yol detayı** (`World/RoadDetails.cs`, çalışma anında, bake'e girmez):
+  - Şeritlerde rögar kapakları, kaldırım dibinde yağmur ızgaraları, yeni (koyu) ve eski (gri) asfalt yamaları.
+  - Su birikintileri: saydam, ayna gibi pürüzsüz, koyu yüzeyler; sadece yol ıslakken görünür (`Atmosphere.wetness`).
+  - Yerleşim `MatLib.Hash` ile, kavşak ve yaya geçidi bölgeleri boş.
+  - Parçalar asfalttan 6–26 mm yukarıda ve gölgesiz; küçük parçalar detail katmanında.
+- **Yayalar** (`People/Pedestrians.cs`): blok çevresinde yürür, köşelerde yaya geçidinden sadece araç trafiği kırmızıyken geçer.
+- **Görev** (`People/Mission.cs`):
+  - Hedeflerin %40'ı kaldırımda el kaldıran yolcu.
+  - Ücret biniş anında alınır; yaklaşırken "İnecek var!" anonsu çıkar.
+  - Yolcu tepkileri (`TrackMood`, sesler `tools/make-voices.ps1`):
+    - 40 km/h üstünden sert fren (< −5,5 m/s²), sert viraj (> 4,5 m/s² yanal) ya da 4 s boyunca 65 km/h üstü → söylenme (toast + ses), `RoughEvents++`.
+    - Hiç söylenmeden biten yolculukta inişte kişi başı 5 TL "rahat yolculuk" bahşişi.
+    - 40 s'den uzun bekleyen saatine bakar (`Person.CheckWatch`).
+    - 100 s'yi geçen beklemede selam yerine "Nerede kaldın kaptan".
+    - El kaldıranın 8 m yakınından durmadan geçilirse arkadan "bu da durmadı" diye seslenir.
+  - AutoShot `mood` satırı: hızlanırken 0, tam frende ≥ 1 olmalı.
+  - Ön camda güzergâh tabelası var (`BusModel.RouteBoard`).
+- **Mağaza / Sanayi** (`Shop/Shop.cs`, `UI/ShopScreen.cs`, B tuşu; tasarım: `docs/MAGAZA_ARASTIRMA.md`):
+  - Katalog, fiyatlar ve kademe etkileri `Shop.cs` başındaki dizilerde. Performans `BusController.TorqueMul/GripAdd/WetLoss/BrakeMul/AntiRollMul/DamperMul` ve `Mission.TipRate` ile uygulanır; görünüm `BusModel.SetPaint/SetVelvet/SetRims/SetFringe/SetBoardStyle/SetSticker`, korna `BusAudio.SetHorn`.
+  - Açıkken `Game.ShopOpen` oyunu `Time.timeScale = 0` ile dondurur; kamera yavaşça döner (`CameraRig.FrameShiftDeg` kadrajı sağa kaydırır). Kapanınca önizlenen ama alınmayan kozmetik geri alınır.
+  - Ekran yazısız ve 3D (`ShopScreen`): şehrin 500 m altındaki bir sahne, oyun kamerasına URP overlay olarak eklenmiş ayrı kamerayla çiziliyor. Katman 30 (oyun kamerası bu katmanı görmez); simgeler fareyle `Physics.Raycast` (trigger kutular) ile seçilir. Yerleşim viewport oranıyla yapılır, en-boy değişince yenilenir. AutoShot `shop3d` satırı gerçek tıklama yolunu sınar; `16_shop_showroom` ve `16b_shop_looks` görüntüleri.
+- **Hile kodu** (`Hud`): başlangıç ve Esc menüsünde kutu; `123` kasaya 10.000 TL ekler.
+  - Kasa ve satın alımlar `persistentDataPath/garaj.json`'a yazılır (kasa artık yeniden başlatmada sıfırlanmıyor). `-sdShots` ile açılan testlerde kayıt okunmaz/yazılmaz (`Shop.Persist`): test kopyası aynı veri klasörünü kullanıyor.
+  - AutoShot: `shop buy`, `shop open/closed` satırları, tüm performans kademe 3'te ikinci 0–60 / 60–0 ölçümü ve `16_shop_showroom`, `17_shop_rear`, `18_shop_fringe` görüntüleri.
+- **Mevsim ve otomatik hava** (`World/Atmosphere.cs`, `Core/GameSettings.cs`):
+  - Her değişiklik yumuşak geçer: ışık durumu (`Look`: güneş, ortam, sis rengi, APV, pencere, lamba) hedefe karışır (tuşla 2,5 s, otomatikte 25 s). Gökyüzü dokusu en karanlık anda değişir (exposure düşüp kalkar). Yağmur/kar 6 s'de belirir veya kaybolur, sis mesafesi yavaşça kayar.
+  - Mevsimler (ilkbahar/yaz/sonbahar/kış) yaprak ve çim rengini değiştirir, hava olasılıklarını belirler (kışın kar, yazın güneş). Sonbaharda hafif rüzgârda da yaprak düşer. Yeni hava: Güneşli (koddan mavi gökyüzü + güneş diski).
+  - Ayarlar menüsü (başlangıç/Esc → Ayarlar): gün saati otomatik/elle, hava otomatik/elle, mevsim rastgele/sabit, değişim hızı, güncelleme denetimi. PlayerPrefs `sd.*`; `-sdShots` testlerinde hepsi elle ve yaz (görüntüler sabit kalsın).
+  - Testte geçişi bekleyemeyen çağrılar `SetTime/SetWeather/SetSeason(..., instant: true)` kullanır. AutoShot `blend:` satırı ara değeri, `12d_autumn_sunny` mevsimi gösterir.
+- **Online** (`Online/Online.cs`, `Online/VoiceChat.cs`, Supabase projesi `sari-dolmus-online`, Frankfurt, ref `hdnqxfjvjekwehtnhdjg`):
+  - Her haritanın kanalı ayrı: hayali şehir `sari-dolmus-v1` (eski sürümlerle aynı), Huzurevleri `sari-dolmus-huzurevleri-v1`.
+  - `tools/online-bot.ps1` hayali şehrin kanalına bağlanır.
+  - Kendi sunucumuz yok: her oyun Supabase Realtime kanalı `sari-dolmus-v1`'e (Phoenix protokolü, `ClientWebSocket`) katılır ve saniyede 8 kez konum/ad/boya yayınlar. Diğerleri tam dolmuş modeli + isim etiketi olarak 150 ms gecikmeli ara değerle çizilir, kinematik çarpışma kutusu vardır, 6 s sessiz kalan silinir. Kodda yayınlanabilir (publishable) anahtar var; bu istemcide durmak için tasarlanmış.
+  - Sesli sohbet: V basılı tutulunca mikrofon → 8 kHz G.711 μ-law → 100 ms parçalar aynı kanaldan ("v" olayı). Alıcıda jitter tamponu + konuşanın dolmuşunda 3D ses. P2P/WebRTC yok: her ev ağında çalışır, eklenti gerekmez.
+  - Ücretsiz katman ≈ 100 mesaj/s: ~10 şoför (konuşan başına +10/s).
+  - Online açıkken Mono'nun WebSocket/TLS içi ~9 KB/kare çöp üretiyor (bağlantı kapalıyken 1,4). Ölçüldü (AutoShot `gc at rest, online on/off`); tampon boyutuyla değişmiyor.
+  - Test: `tools/online-bot.ps1` aynı kanala sahte bir dolmuş ve ses parçaları gönderir; AutoShot'u `-Extra '-sdOnline'` ile çalıştır (`online:` / `voice:` satırları, `22_online_peer`).
+- **Görüntü kalitesi** (`Core/QualityMenu.cs`): varsayılan Otomatik (Yüksek'ten başlar, 4 s ortalama < 42 fps'te bir kademe düşer, sakin bir dakikadan sonra geri çıkar) ya da Ayarlar'dan sabit. G sabit kademe seçer ve kaydeder. Testlerde sabit Orta.
+  - Piksel bütçesi (2026-11-28): iç çözünürlük Yüksek ≈ 1920×1080, Orta ≈ 1600×900, Düşük ≈ 1280×720 ile sınırlı. Pencere boyutu değişince yeniden uygulanır.
+  - Kullanıcının dizüstünde (2880×1659, Iris Xe) gerçek haritada: Yüksek 43, Orta 32, Düşük 24 ms.
+  - Büyütme: Yüksek'te STP, Orta ve Düşük'te FSR 1 (A/B ölçümünde ekran kartı süresi %34 azaldı).
+  - SSAO: Düşük'te kapalı, Orta'da yarım çözünürlük (renderer özelliğine yansıtmayla erişiliyor).
+  - Düşük'te ağaçlar gölge düşürmez (`Atmosphere.SetTreeShadows`, ~%17).
+  - Kurulu oyunda `FrameTimingManager` açık; AutoShot ekran kartı ve CPU süresini ayrı yazar.
+  - Test modunda oyun arka planda da çalışır; yoksa pencere odağı kaybedince AutoShot takılıyordu.
+- **Şoför adı**: başlangıç ekranında zorunlu (`GameSettings.PlayerName`), online adı olarak da kullanılır. Yazarken Boşluk/Enter oyunu başlatmaz (`Hud.CanStart`).
+- **Yayalar arabalardan geçmez** (`People/WalkObstacles.cs`): `Person.WalkTo` her adımdan sonra kişiyi trafik arabası (yönlü kutu) ve park etmiş araba (`CityBuilder.ParkedCars`) izlerinden dışarı iter; tam ortaya yürüyene küçük bir yan adım eklenir. AutoShot `walk vs parked car` satırı.
+- **Sürüm ve güncelleme** (`Core/GameSettings.cs` → `GameVersion`, `Core/Updater.cs`): sürüm menülerde sağ üstte. `UpdateRepo` ("sahip/repo") boşsa güncelleme kapalı. Editörde ve testte denetim yapılmaz.
+- **Atmosfer (2026-11-28 genişletildi)** (`World/Atmosphere.cs`):
+  - N: gündüz → gün batımı → gece → dolunaylı gece. Gün batımı ve iki gece için gökyüzü 1024×512 RGBAHalf lat-long doku olarak koddan üretilir (ilk geçişte, ~0,1 s). Unity Panoramic eşlemesi: u = 0,5 − atan2(z, x)/2π, v = 1 − acos(y)/π. Güneş diski ve ay bloom için HDR. Ay 20° yükseklikte, kuzey-güney cadde ekseninde: daha alçakta binaların arkasında kalıyordu. Dolunayda yönlü ışık mavi ay ışığıdır, gölgeli.
+  - K: bulutlu → yağmur → kar → rüzgâr → fırtına. Kar: parçacıklar kamera çevresindeki hacimde doğar (`maxParticleSize` sınırlı), yol/kaldırım/çim 40 s'de beyazlar, BusController'da tutuş `WetLoss × 2` kadar düşer (stok lastik −%50). Zemin rengi dokuyla çarpıldığı için kar, tint'i 1'in üstüne çıkararak yapılır (çim için ayrı kanal kazancı).
+  - Rüzgâr: ağaç örnekleri (`Tree_*`, bake'li sahnede de ayrı obje) gövde dibinden rüzgâr yönüne yatar ve sallanır. Sakin havada (gust < 0,2) hareket etmez; sadece kameraya 90 m içindekiler, her karede yarısı. Yapraklar uçuşur, yağmur/kar eğik düşer, rüzgâr sesi. Yağmurda yayaların ~%60'ı şemsiye açar (`Person.SetUmbrella`).
+  - AutoShot: `09_sunset`, `10b_full_moon`, `12_rain`, `12b_snow`, `12c_wind`, `20_people` + `perf windy` A/B satırları.
+- **Yayalar** (`People/Person.cs`): eklemli figür (kalça/diz, omuz/dirsek, boyun/baş), boy ve yapı farkı, kadın/erkek, yüz, saç, başörtüsü, bıyık, ceket, etek, çanta; yürüyüşte diz bükülür, kollar sallanır, gövde iner-kalkar; beklerken ağırlık aktarır ve etrafa bakar. Parçalar eklem başına tek mesh'te birleştirilir (düşük poligonlu küre/kapsül) ve yürüyüş animasyonu sadece kameraya 70 m içinde çalışır. Ek çeşitlilik `MatLib.Hash` ile; `Rng` çağrı sırası korunur (4 renk seçimi aynı).
+- **Kamera tuzağı:** Takip kamerası binalardan ve ağaçlardan kaçınıyor ama sokak lambası direği/kolundan kaçınmıyor; kaldırım tarafına dönünce (~6,3 m) lamba koluna oturup ekranda beyaz bant olarak görünebiliyor.
+- **Atmosfer (ilk sürüm)** (`World/Atmosphere.cs`):
+  - N: gündüz → akşam → gece. Sokak lambaları spot ışık olur, pencerelerin bir kısmı yanar, farlar açılır, APV ışığı karartılır.
+  - K: yağmur. Parçacık + ses; zemin 20 saniyede ıslanır ve parlar.
+- **Render ayarları kodla** (`Editor/RenderSetup.cs`): GPU Resident Drawer + occlusion culling, STP 0,77, gölge 120 m / 4096 / 4 kaskad, APV, depth priming. Post FX (`Game.SetupPostFx`): Neutral tonemapping, bulutlu hava rengi, bloom, vinyet, motion blur, film grain.
+- **Işık bake** (`Editor/CityBake.cs`):
+  - Şehri `SampleScene`'e `CityBaked` olarak kaydeder; mesh, malzeme ve dokular `Assets/Generated/City`'ye yazılır.
+  - Global APV + sky occlusion ve 40 box-projected yansıma probu ekler.
+  - Bake seti oluşturmak için URP'nin internal API'lerine reflection ile erişir.
+  - Bake GPU'da ~30 dk sürer.
+
+## Performans (kullanıcı isteği: ayrıntılı ama hafif)
+- 60 FPS + vsync, arka planda durur (`Game.Awake`). G tuşu Düşük/Orta/Yüksek (`QualityMenu`): render scale, gölge, detay katmanı mesafesi, uzak düzlem, lamba ışığı yarıçapı, motion blur/grain. Çalışma anında pipeline asset'ini değiştirir, çıkışta eski değerlere döner.
+- Şehir 60 m hücrelere bölünür (`MeshBatch.CellSize`); küçük parçalar `MeshBatch.DetailLayer` (8) katmanında, `Camera.layerCullDistances` ile kesilir.
+- Çalışma anında doku/mesh CPU kopyaları bırakılır (`Apply(true, true)`, `UploadMeshData(true)`). Bake'li sahnede `MatLib.DryRun` doku üretmez ama `Rng`'yi aynı sırayla tüketir.
+- Kare başına GC ~1,4 KB. Yeni kodda her karede `new`, LINQ, string birleştirme ve `new GUIStyle` yapma; malzemeye sadece değer değişince yaz.
+
+## Bilinen tuzaklar (yaşandı)
+- **GPU occlusion culling kapalı kalmalı:** etkileşimli editörde ana kamera için şehrin tamamını gizledi (sadece TextMesh ve harita görünüyordu). Yeniden açmadan önce AutoShot ile dene.
+- AutoShot görüntüyü gerçek oyun kamerasından alır (birkaç kare RT'ye yönlendirir). `WaitForEndOfFrame` batch modunda HİÇ tetiklenmez, kullanma.
+- CityBake: APV'nin sky occlusion ve virtual offset adımları GPU ışın izleme kullanıyor; D3D11'de shader yüklenmiyor, batch D3D12'de GPU zaman aşımına düşüp Unity çöküyor. İkisi kapalı, CPU lightmapper ile bake ~6 dk. `Lightmapping.Bake()` başarısız APV adımını sonsuz döngüde tekrarlayabiliyor; 40 dk bekçi var.
+- CityBake doku dosya adları benzersiz olmalı (aynı boyutlu iki doku birbirinin üstüne yazıp malzemeyi beyaz bırakmıştı). Doğrulama: `tools/unity-test.ps1 method SariDolmus.EditorTools.BakeDiagnostics.DumpMaterials`.
+- Kullanıcının açık editöründe (UnityMCP) Play modu sürerken `refresh_unity` / model yeniden üretme yapma: sahne ortasında domain reload ve FBX reimport, çalışma anı malzemelerini mor bırakıyor ve dolmuşu siliyor. Önce oyunun durduğunu doğrula; kullanıcı oynuyorsa testi `tools/unity-test.ps1` kopyasında yap.
+- `StreetFurniture.Label` (TextMesh) kendi -z tarafından bakınca düz okunur, +z tarafından ayna görünür. Ayrıca yazı önündeki kutunun içinden görünüyor. Güzergâh tabelası yazısı bu yüzden 180° çevrildi (sokaktan okunur) ve iç kameralarda gizleniyor (`BusModel.SetBoardTextVisible`).
+- Yaya çarpması = oyun bitti (`Game.CheckPedestrianHit`, |V| > 1,2 m/s). Yeniden başlatma sahneyi yeniden yükler; static durumları `Game.Awake` sıfırlar.
+
+## Kurallar
+- Modeller `Resources.Load("Models/<Ad>")` ile yüklenir; dosya yoksa primitive yedeğe düşer.
+  - Mevcut modeller: `Dolmus`, `Car`, `Tree_Plane`, `Tree_Cypress`, `Tree_Palm`. Henüz yok: `Person`.
+  - `ModelImportRules` malzemeleri adlarına göre ayarlar: Leaf*/Frond* alfa kesmeli ve çift taraflı, Glass saydam.
+- Arabalar `SimpleCar.FromPrefab` ile örneklenir; "Paint" malzemesi araç başına boyanır, "TailLight" fren lambasıdır.
+- Malzemeyi `MatLib` ile oluştur; shader adını doğrudan yazma.
+- Oyun modunda proje asset'i olan malzemeleri değiştirme, önce kopyala (`Atmosphere.CollectMaterials` örneği).
+- Dahili modül eksikse ("forwarded to assembly …Module" hatası) `com.unity.modules.<ad>` paketini manifest'e ekle.
+- `Library/`, `Temp/`, `Logs/`, `UserSettings/` üretilmiş dosyalardır; okuma ve düzenleme.
