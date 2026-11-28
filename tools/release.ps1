@@ -11,6 +11,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3" }
+# winget installs both, but a shell opened before that has them off PATH
+foreach ($d in "C:\Program Files\Git\cmd", "C:\Program Files\GitHub CLI") { if ((Test-Path $d) -and ($env:Path -notlike "*$d*")) { $env:Path += ";$d" } }
 foreach ($tool in "git", "gh") { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed" } }
 
 # 1) version: GameVersion.Current is the single source (menus, updater, installer, Application.version)
@@ -31,12 +33,17 @@ powershell -ExecutionPolicy Bypass -File tools/make-installer.ps1 -BuildDir $bui
 if ($LASTEXITCODE -ne 0) { throw "installer failed" }
 $setup = Join-Path $root "dist\SariDolmus_Kurulum_$Version.exe"
 
-# 5) git + GitHub release
-git add -A
-git commit -m "Sürüm $Version"
-git tag "v$Version"
-git push
-git push --tags
+# 5) git + GitHub release. Git writes warnings (CRLF etc.) to stderr; with "Stop" and a redirected stream
+# PowerShell 5.1 turned one into a terminating error and the first release stopped half-way. Check exit codes instead.
+$ErrorActionPreference = "Continue"
+function Invoke-Git { git @args; if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed ($LASTEXITCODE)" } }
+Invoke-Git add -A
+git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) { Invoke-Git commit -q -m "Sürüm $Version" }   # nothing staged: the version was already committed
+Invoke-Git tag "v$Version"
+Invoke-Git push -q
+Invoke-Git push -q origin "v$Version"
 if (-not $Notes) { $Notes = "Sarı Dolmuş $Version. Kurmak için SariDolmus_Kurulum_$Version.exe dosyasını indirip çalıştır; kurulu oyun bu sürümü kendisi bulur ve menüden güncellenir." }
 gh release create "v$Version" $setup --title "Sarı Dolmuş $Version" --notes $Notes
+if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 Write-Host "RELEASE OK: v$Version"
