@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.6.0";
+        public const string Current = "0.6.1";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }

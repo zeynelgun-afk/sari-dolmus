@@ -509,7 +509,7 @@ namespace SariDolmus
             game.PedestrianHitEnabled = false;
             int maxDeg = 0; RoadNet.Node hub = null;
             foreach (var n in net.Nodes) if (n.edges.Count > maxDeg || (n.signal && hub != null && !hub.signal && n.edges.Count >= 3)) { maxDeg = n.edges.Count; hub = n; }
-            Log($"osm roads vs buildings: buildings left out of the lanes={oc.SkippedBuildings} side streets without parking strip={net.ParkingDropped}");
+            Log($"osm roads vs buildings: buildings left out of the lanes={oc.SkippedBuildings} side streets without parking strip={net.ParkingDropped} dead ends joined={oc.Map.DeadEndsJoined} turning circles={oc.TurningCircles} stop colliders={StopModel.StopColliders}");
             Log($"osm map: nodes={net.Nodes.Count} edges={net.Edges.Count} buildings={oc.BuildingPolys.Count} windows={oc.Windows} balconies={oc.BalconyCount} " +
                 $"trees={oc.Trees} lamps={oc.Lamps} zebras={oc.Zebras.Count} stops={game.mission.Stops.Count} signs={CityBuilder.ShopSigns.Count}");
             Log($"osm bus start ({bus.X:F1}, {bus.Z:F1}) H={bus.H:F2}; target stop '{game.mission.Target.name}' at ({game.mission.Target.px:F0}, {game.mission.Target.pz:F0}); İTİMAT 4 line stops={game.mission.LineStops} of {game.mission.Stops.Count}");
@@ -588,6 +588,13 @@ namespace SariDolmus
             Log($"osm trees: total={oc.Trees} turunç={oc.Turunc} kızılçam={oc.Pines}");
             if (oc.Turunc > 0) yield return ShotNear(game, oc.SampleTurunc, "osm_15_turunc_street");
             if (oc.Pines > 0) yield return ShotNear(game, oc.SamplePine, "osm_16_pines_park");
+            if (oc.TurningCircleAt.Count > 0)
+            {   // a street that used to end abruptly: now a turning circle (from above, a little behind)
+                var tc = oc.TurningCircleAt[0].c;
+                bus.Teleport(tc.x, tc.y - 14, 0);
+                rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 2.2f); yield return Wait(1f);
+                yield return Shot(game, "osm_19_turning_circle");
+            }
             // the first stop
             var st = game.mission.Target;
             var dir = new Vector2(st.fz, -st.fx);
@@ -600,6 +607,7 @@ namespace SariDolmus
             yield return Shot(game, "osm_09_night");
             atm.SetTime(Atmosphere.TimeOfDay.Day, true);
             yield return MeasureGc("osm gc at rest");
+            yield return RideLoop(game);
             Log("osm traffic at the end: " + game.traffic.OsmStats());
             Log($"osm pedestrians: people={Person.All.Count} street crossings so far={game.pedestrians.OsmCrossings}; red-light fines={Traffic.RedLightFines}");
             int inside = 0;
@@ -688,6 +696,28 @@ namespace SariDolmus
             ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png"));
             yield return RealWait(.5f);
             Log("screen " + name);
+        }
+
+        /// <summary>
+        /// Real map: serve eight stops in a row by parking the van at each target (the dolmuş rhythm: more fares on the
+        /// way, every group off at its own stop). Logs aboard / groups / next target kind after every stop.
+        /// </summary>
+        IEnumerator RideLoop(Game game)
+        {
+            var m = game.mission; var bus = game.bus;
+            int maxAboard = 0, drops = 0, pickups = 0; var seen = new System.Collections.Generic.HashSet<Mission.Stop>();
+            for (int k = 0; k < 8; k++)
+            {
+                var st = m.Target; bool wasPickup = m.Pickup; seen.Add(st);
+                bus.Teleport(st.px, st.pz, Mathf.Atan2(st.fz, -st.fx));
+                float t0 = Time.realtimeSinceStartup;
+                while (m.Target == st && Time.realtimeSinceStartup - t0 < 30f) yield return null;
+                if (m.Target == st) { Log($"ride loop: stuck at stop {k} (pickup={wasPickup})"); break; }
+                if (wasPickup) pickups++; else drops++;
+                maxAboard = Mathf.Max(maxAboard, m.Aboard);
+                Log($"ride {k}: {(wasPickup ? "picked up" : "dropped")} → aboard={m.Aboard} groups={m.Rides.Count} next={(m.Pickup ? "pickup" : "drop")} {new Vector2(m.Target.px - bus.X, m.Target.pz - bus.Z).magnitude:F0} m away");
+            }
+            Log($"ride loop: pickups={pickups} drops={drops} max aboard={maxAboard} different stops={seen.Count} (expect max aboard > 4, both kinds)");
         }
 
         void SaveRT(RenderTexture rt, string name)

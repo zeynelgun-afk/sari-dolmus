@@ -61,6 +61,7 @@ namespace SariDolmus
             Areas();
             CollectPois();
             for (int i = 0; i < m.buildings.Length; i++) Building(i, m.buildings[i]);
+            DeadEnds();
             TreesAndLamps();
             cells.Flush(transform, "Osm");
             batch.Flush(transform, "OsmParts");
@@ -181,6 +182,51 @@ namespace SariDolmus
                 Markings(e, s0, s1);
             }
             foreach (var n in Net.Nodes) if (n.edges.Count >= 3) { Junction(n); Corners(n); }
+        }
+
+        /// <summary>After the buildings (the circle checks the walls), before trees and lamps (they avoid it).</summary>
+        void DeadEnds()
+        {
+            foreach (var n in Net.Nodes)
+                if (n.edges.Count == 1 && Mathf.Abs(n.p.x) < Map.half - 5 && Mathf.Abs(n.p.y) < Map.half - 5) TurningCircle(n);
+        }
+
+        /// <summary>Tests: dead ends inside the map finished with a turning circle.</summary>
+        public int TurningCircles;
+        /// <summary>Turning circles (centre, outer radius): no trees or lamps there.</summary>
+        public readonly List<(Vector2 c, float r)> TurningCircleAt = new List<(Vector2, float)>();
+        bool InTurningCircle(Vector2 p) { foreach (var (c, r) in TurningCircleAt) if ((p - c).sqrMagnitude < r * r) return true; return false; }
+
+        /// <summary>
+        /// A street that still ends inside the map (MapData.ConnectDeadEnds could not join it without crossing a
+        /// building) gets a round turning area with a kerb and sidewalk ring instead of a cut-off end.
+        /// </summary>
+        void TurningCircle(RoadNet.Node n)
+        {
+            var e = Net.Edges[n.edges[0]];
+            bool atA = e.a == n.id;
+            RoadNet.PointAt(e, atA ? 0 : e.len, out var t);
+            if (atA) t = -t;                                   // t: along the road, out past the end
+            float hw = e.width / 2, R = Mathf.Max(hw + 1.5f, 6f);
+            var c = n.p + t * (R - hw);                        // the circle overlaps the last metres of the road
+            if (InsideBuildingPad(c, R + SW)) { R = hw + .3f; c = n.p; }   // tight spot: a small rounded end only
+            TurningCircleAt.Add((c, R + SW));
+            float inAng = Mathf.Atan2(-t.y, -t.x), gap = Mathf.Asin(Mathf.Clamp01((hw + SW) / R)) + .05f;
+            const int Seg = 28;
+            for (int i = 0; i < Seg; i++)
+            {
+                float a0 = i * Mathf.PI * 2 / Seg, a1 = (i + 1) * Mathf.PI * 2 / Seg;
+                Vector2 pa = c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * R, pb = c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * R;
+                cells.Tri(asph, V(c, .021f), V(pb, .021f), V(pa, .021f), UvW(c, 5.7f), UvW(pb, 5.7f), UvW(pa, 5.7f));
+                // sidewalk ring + kerb, except where the road comes in
+                float mid = (a0 + a1) / 2;
+                if (Mathf.Abs(Mathf.DeltaAngle(mid * Mathf.Rad2Deg, inAng * Mathf.Rad2Deg)) < gap * Mathf.Rad2Deg) continue;
+                Vector2 qa = c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * (R + SW), qb = c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * (R + SW);
+                cells.Quad(side, V(pa, Kerb), V(pb, Kerb), V(qb, Kerb), V(qa, Kerb), UvW(pa, 4.2f), UvW(pb, 4.2f), UvW(qb, 4.2f), UvW(qa, 4.2f), false);
+                cells.Quad(kerb, V(pa, 0), V(pa, Kerb), V(pb, Kerb), V(pb, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                cells.Quad(kerb, V(pb, 0), V(pb, Kerb), V(pa, Kerb), V(pa, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+            }
+            TurningCircles++;
         }
 
         /// <summary>
@@ -788,7 +834,7 @@ namespace SariDolmus
             }
             foreach (var (p, kind, s) in spots)
             {
-                if (InsideBuilding(p) || OnRoad(p, 1.2f)) continue;
+                if (InsideBuilding(p) || OnRoad(p, 1.2f) || InTurningCircle(p)) continue;
                 var prefab = kind == 0 ? plane : kind == 1 ? cypress : kind == 2 ? palm : kind == 3 ? (turunc ?? plane) : (pine ?? plane);
                 if (prefab == null) continue;
                 if (kind == 3) { Turunc++; if (Turunc == 12) SampleTurunc = p; }
@@ -922,7 +968,7 @@ namespace SariDolmus
         /// <summary>On some road's asphalt (another edge passing close by) or inside a junction's filled area.</summary>
         bool OnCarriageway(Vector2 p)
         {
-            if (OnRoad(p, -.15f)) return true;
+            if (OnRoad(p, -.15f) || InTurningCircle(p)) return true;
             foreach (var n in Net.Nodes) if (n.radius > 0 && (p - n.p).sqrMagnitude < n.radius * n.radius) return true;
             return false;
         }

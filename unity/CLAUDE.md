@@ -88,6 +88,8 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Yeşil alanlar (park/çim poligonları) asfaltın altında, y 0,006–0,0105 (yol 0,02): OSM'de çim yol eksenine kadar uzanıyor, eskiden 0,04'te çizildiği için yolu örtüyordu.
   - Yol ve bina çakışması (`RoadNet.FitToBuildings`, `BlocksLanes`): park şeridi bir binaya giren ara sokakta park şeridi kaldırılır (19 sokak, yol gerçek genişliğine iner); trafik şeridine 1 m'den fazla giren yapı konmaz (3 yapı: Alparslan Türkeş Bulvarı'nın ortasındaki OSM "train_station" kutusu ve site içi isimsiz yoldaki iki küçük bina). Kalan bazı binalar şeridin kenarına 1 m'den az taşıyor. AutoShot `osm roads vs buildings:` satırı.
   - Lambalar başka bir yolun asfaltına ya da kavşak dolgusuna düşerse konmaz (`OsmCity.OnCarriageway`); bir direk yolun ortasındaydı (direklerin artık çarpışma kutusu var).
+  - Çıkmaz yollar (`MapData.ConnectDeadEnds`, yüklemede): haritanın içinde biten yol 40 m içindeki en yakın yola, arada bina yoksa kısa bir sokakla bağlanır (4 yol); bağlanamayan 3 yolun sonuna dönüş cebi çizilir (`OsmCity.TurningCircle`, binalardan sonra kurulur; yer darsa küçük yuvarlak uç, cebe ağaç/lamba konmaz). AutoShot `dead ends joined / turning circles`, `osm_19_turning_circle`.
+  - Duraklar katı: sığınak kutusu ve tabela direği (`StopModel`, iki haritada da).
   - Yolcu ve iniş durağı yakından seçilir (`Mission.PickNear`): yolcu dolmuşa 100–300 m, iniş durağı binişe 150–380 m kuş uçuşu (rota bunun ~1,3–1,8 katı). Önce bütün haritadan seçiliyordu, yolculuklar sıkıcı uzunluktaydı.
   - Zemin kat penceresi taş bandın önünde: taş bandın yüzü +0,06 m; cam eskiden tam o düzlemdeydi ve titriyordu (z-fighting, 2026-11-29). Çerçeve 0,06–0,10, cam 0,106. Cepheye yeni parça eklerken önündeki/arkasındaki yüzeyle aynı mesafeye koyma.
   - Ağaçların kamera bölgesi dar (1,6 m): bulvar ortasındaki ağaçlar şeride yakın, geniş bölge kamerayı dolmuşun tavanına çekiyordu.
@@ -121,6 +123,8 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Parçalar asfalttan 6–26 mm yukarıda ve gölgesiz; küçük parçalar detail katmanında.
 - **Yayalar** (`People/Pedestrians.cs`): blok çevresinde yürür, köşelerde yaya geçidinden sadece araç trafiği kırmızıyken geçer.
 - **Görev** (`People/Mission.cs`):
+  - Dolmuş düzeni (2026-11-29): her biniş grubu (2–6 kişi) kendi ineceği durağı seçer (`Rides`). Bir duraktan sonra içeride kimse yoksa yeni yolcu; varsa ve yer varsa çoğu zaman (içeride 5'ten azsa %65, 10'dan azsa %40) yolda bir yolcu daha, yoksa en yakın iniş durağı. Her grupta yalnız o grup iner; rahat yolculuk bahşişi grubun bindiğinden beri sert an olmadıysa. Önce tek grup binip hep birlikte iniyordu, dolmuş hep boştu.
+  - Gerçek haritada normal oyunda rastgelelik zamana göre tohumlanır (her oyun farklı duraklar); son 8 hedef tekrar seçilmez; İTİMAT 4 hattı tercihi %80'den %50'ye indi. Hayali şehir ve testler sabit `Rng`'yi kullanır. AutoShot `ride loop` satırı (8 durak).
   - Hedeflerin %40'ı kaldırımda el kaldıran yolcu.
   - Ücret biniş anında alınır; yaklaşırken "İnecek var!" anonsu çıkar.
   - Yolcu tepkileri (`TrackMood`, sesler `tools/make-voices.ps1`):

@@ -18,6 +18,22 @@ namespace SariDolmus
         public const int Cap = 14;
         public readonly List<Stop> Stops = new List<Stop>();
         public Stop Target, Origin;
+
+        // ---- rides (2026-11-29): like a real dolmuş the van picks up more people on the way; every group has its own
+        // stop. Before, one group of 1–4 boarded and all got off together, so the van was nearly always empty.
+        public class Ride { public Stop dest; public int n; public int roughAtBoard; }
+        public readonly List<Ride> Rides = new List<Ride>();
+        Ride dropping;
+        int roughTotal;                                    // monotonic count of rough moments (smooth-ride tip per group)
+        readonly List<Stop> recent = new List<Stop>();     // last targets: not picked again for a while
+        public int GroupsCarried, PickupsTotal;            // tests
+
+        // the real map in normal play draws from a time-seeded generator (every game differs); the grid city and the
+        // tests keep the seeded Rng (it also places later grid-city objects, and tests need a fixed sequence)
+        static System.Random sysRnd;
+        static bool Fresh => Game.Osm && !GameSettings.IsTest;
+        static float R() { if (!Fresh) return Rng.Next(); sysRnd ??= new System.Random(); return (float)sysRnd.NextDouble(); }
+        static int RInt(int n) => n <= 0 ? 0 : Mathf.Min(n - 1, (int)(R() * n));
         /// <summary>GPS route (real map only, set by Game).</summary>
         public MapRoute Route;
         public bool Pickup = true;
@@ -140,17 +156,19 @@ namespace SariDolmus
             Stop s;
             if (Game.Osm) s = PickNear(new Vector2(bus.X, bus.Z), PickupMin, PickupMax, Target);   // the next fare is nearby
             else do s = PickStop(); while (s == Target);
-            Hailing = Rng.Next() < .4f;
+            Hailing = R() < .4f;
             if (Hailing)
             {
                 // same kerb side as the chosen stop, shifted along the block edge away from the sign
-                float shift = (Rng.Next() < .5f ? -1 : 1) * (8 + Rng.Next() * 8);
+                float shift = (R() < .5f ? -1 : 1) * (8 + R() * 8);
                 float tx = s.fz * shift, tz = -s.fx * shift;   // along the kerb
                 s = new Stop { sx = s.sx + tx, sz = s.sz + tz, px = s.px + tx, pz = s.pz + tz, fx = s.fx, fz = s.fz, name = s.name };
             }
+            Remember(s);
             Target = s; Pickup = true; waiting.Clear(); announced = false; hailCalled = false; greeted = false;
             waitT = 0; passedClose = false; calledAfter = false;
-            int n = 1 + Rng.Int(4);
+            int n = Mathf.Min(2 + RInt(5), Mathf.Max(1, Cap - Aboard));   // 2–6 people wait
+            PickupsTotal++;
             for (int k = 0; k < n; k++)
             {
                 var g = Person.Create(transform);
@@ -169,8 +187,8 @@ namespace SariDolmus
         /// </summary>
         Stop PickStop()
         {
-            if (!Game.Osm || lineStops.Count == 0 || lineStops.Count == Stops.Count) return Stops[Rng.Int(Stops.Count)];
-            return Rng.Next() < .8f ? lineStops[Rng.Int(lineStops.Count)] : Stops[Rng.Int(Stops.Count)];
+            if (!Game.Osm || lineStops.Count == 0 || lineStops.Count == Stops.Count) return Stops[RInt(Stops.Count)];
+            return R() < .8f ? lineStops[RInt(lineStops.Count)] : Stops[RInt(Stops.Count)];
         }
         readonly List<Stop> lineStops = new List<Stop>();
 
@@ -183,16 +201,16 @@ namespace SariDolmus
         /// PickStop; if the band is empty, the closest stop beyond min.</summary>
         Stop PickNear(Vector2 from, float min, float max, Stop not)
         {
-            var pool = lineStops.Count > 0 && Rng.Next() < .8f ? lineStops : Stops;
-            for (int pass = 0; pass < 2; pass++)
+            var pool = lineStops.Count > 0 && R() < .5f ? lineStops : Stops;   // 80 % on the line felt like the same stops
+            for (int pass = 0; pass < 3; pass++)
             {
                 near.Clear();
                 foreach (var st in pool)
                 {
                     float d = new Vector2(st.px - from.x, st.pz - from.y).magnitude;
-                    if (st != not && d >= min && d <= max) near.Add(st);
+                    if (st != not && d >= min && d <= max && (pass == 2 || !recent.Contains(st))) near.Add(st);
                 }
-                if (near.Count > 0) return near[Rng.Int(near.Count)];
+                if (near.Count > 0) return near[RInt(near.Count)];
                 pool = Stops;
             }
             Stop best = null; float bd = float.MaxValue;
@@ -201,16 +219,39 @@ namespace SariDolmus
                 float d = new Vector2(st.px - from.x, st.pz - from.y).magnitude;
                 if (st != not && d >= min && d < bd) { bd = d; best = st; }
             }
-            return best ?? Stops[Rng.Int(Stops.Count)];
+            return best ?? Stops[RInt(Stops.Count)];
         }
         public int LineStops => lineStops.Count;   // tests
 
-        void NewDrop()
+        void Remember(Stop s) { recent.Add(s); if (recent.Count > 8) recent.RemoveAt(0); }
+
+        /// <summary>Where the group that just boarded at `from` wants to get off.</summary>
+        Stop DestFrom(Stop from)
         {
-            Origin = Target; Stop s;
-            if (Game.Osm) s = PickNear(new Vector2(Origin.px, Origin.pz), DropMin, DropMax, Origin);
-            else do s = PickStop(); while (new Vector2(s.px - Origin.px, s.pz - Origin.pz).magnitude < 70);
-            Target = s; Pickup = false; announced = false; SetTargetFx();
+            Stop s;
+            if (Game.Osm) s = PickNear(new Vector2(from.px, from.pz), DropMin, DropMax, from);
+            else do s = PickStop(); while (new Vector2(s.px - from.px, s.pz - from.pz).magnitude < 70);
+            return s;
+        }
+
+        /// <summary>
+        /// After a stop: nobody aboard → the next fare; otherwise, while there is room, often one more fare on the way
+        /// (more likely when few are aboard), else the nearest stop someone asked for.
+        /// </summary>
+        void ChooseNext()
+        {
+            if (Rides.Count == 0) { NewPickup(); return; }
+            float more = Aboard < 5 ? .65f : Aboard < 10 ? .4f : 0f;
+            if (Aboard <= Cap - 2 && R() < more) { NewPickup(); return; }
+            Ride best = null; float bd = float.MaxValue;
+            foreach (var r in Rides)
+            {
+                float d = new Vector2(r.dest.px - bus.X, r.dest.pz - bus.Z).sqrMagnitude;
+                if (d < bd) { bd = d; best = r; }
+            }
+            dropping = best; Origin = Target; Fare = best.n;
+            Remember(best.dest);
+            Target = best.dest; Pickup = false; announced = false; SetTargetFx();
         }
 
         public bool Hailing;
@@ -251,7 +292,7 @@ namespace SariDolmus
 
         void Grumble(string[] calls, string voice, float cooldown)
         {
-            RoughEvents++; roughCd = cooldown;
+            RoughEvents++; roughTotal++; roughCd = cooldown;
             Hud.Toast(calls[Random.Range(0, calls.Length)]);
             Voice.Play(voice, bus.transform.position + Vector3.up * 1.6f - bus.Fwd * 1.5f);
         }
@@ -431,7 +472,7 @@ namespace SariDolmus
                     if (seqN < queue.Count && seqT > .9f * seqN)
                     {
                         var g = queue[seqN++];
-                        var ip = DoorPt(.45f); var op = DoorPt(1.7f); var s = Target; int tg = Rng.Next() < .5f ? 1 : -1;
+                        var ip = DoorPt(.45f); var op = DoorPt(1.7f); var s = Target; int tg = R() < .5f ? 1 : -1;
                         g.gameObject.SetActive(true);
                         g.transform.position = new Vector3(ip.x, .32f, ip.y);
                         var path = new List<Vector2> { op };
@@ -453,11 +494,12 @@ namespace SariDolmus
                     if (boarding)
                     {
                         foreach (var g in waiting) if (g) Destroy(g.gameObject);
-                        waiting.Clear(); Fare = seqN;
+                        waiting.Clear();
                         RoughEvents = 0;   // a new ride starts
-                        NewDrop();
+                        var dest = seqN > 0 ? DestFrom(Target) : null;
+                        if (seqN > 0) { Rides.Add(new Ride { dest = dest, n = seqN, roughAtBoard = roughTotal }); GroupsCarried++; }
                         // dolmuş fares are paid on boarding and passed forward hand to hand
-                        float dist = new Vector2(Target.px - Origin.px, Target.pz - Origin.pz).magnitude;
+                        float dist = dest != null ? new Vector2(dest.px - Target.px, dest.pz - Target.pz).magnitude : 0;
                         int earn = Mathf.RoundToInt(seqN * (20 + dist * .15f));
                         int tip = Mathf.RoundToInt(earn * TipRate);
                         if (seqN > 0)
@@ -468,10 +510,11 @@ namespace SariDolmus
                                               : seqN + " yolcu bindi · ücretler elden ele öne geldi: +" + earn + " TL");
                             Voice.Play("para", bus.transform.position + Vector3.up * 1.6f);
                         }
+                        ChooseNext();
                     }
                     else
                     {
-                        int smooth = RoughEvents == 0 ? Fare * SmoothTipPerRider : 0;
+                        int smooth = dropping != null && roughTotal == dropping.roughAtBoard ? Fare * SmoothTipPerRider : 0;
                         var at = bus.transform.position + bus.RightV * 2f + Vector3.up * 1.6f;
                         if (smooth > 0)
                         {
@@ -484,7 +527,9 @@ namespace SariDolmus
                             Hud.Toast(Fare + " yolcu indi · \"Kolay gelsin kaptan!\"");
                             Voice.Play("kolay", at);
                         }
-                        NewPickup();
+                        if (dropping != null) Rides.Remove(dropping);
+                        dropping = null;
+                        ChooseNext();
                     }
                     phase = Phase.None;
                 }

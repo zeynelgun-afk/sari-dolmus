@@ -77,7 +77,21 @@ namespace SariDolmus
             foreach (float z in new[] { 1.55f, 4.35f }) Box(1f, ry, z, 14f, .01f, .12f, yellow, false);
             foreach (float x in new[] { -6f, 8f }) Box(x, ry, 2.95f, .12f, .01f, 2.9f, yellow, false);
             RoadText(parent, "DURAK", L(-3.2f, ry + .006f, 2.95f), T);
+
+            // solid shelter and sign pole: the dolmuş used to drive straight through stops (2026-11-29)
+            var sh = new GameObject("DurakCarpisma").transform;
+            sh.SetParent(parent, false);
+            sh.SetPositionAndRotation(L(2.2f, 1.25f, -.5f), rot);
+            sh.gameObject.AddComponent<BoxCollider>().size = new Vector3(3.9f, 2.5f, 1.9f);
+            var pole = new GameObject("DurakDirek").transform;
+            pole.SetParent(parent, false);
+            pole.position = L(-.4f, 1.35f, .9f);
+            var pc = pole.gameObject.AddComponent<CapsuleCollider>(); pc.radius = .1f; pc.height = 2.7f; pc.direction = 1;
+            StopColliders++;
         }
+
+        /// <summary>Tests: stops built with shelter + pole colliders.</summary>
+        public static int StopColliders;
 
         /// <summary>Upright 3D text whose readable side faces −`faceAway` (a TextMesh reads from its parent's −z side).</summary>
         static void Label(Transform parent, string text, Vector3 at, Vector3 faceAway, float size, Color col)

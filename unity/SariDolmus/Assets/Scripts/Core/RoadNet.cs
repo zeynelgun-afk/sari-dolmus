@@ -22,7 +22,81 @@ namespace SariDolmus
         public static MapData Load(string name)
         {
             var ta = Resources.Load<TextAsset>("Map/" + name);
-            return ta != null ? JsonUtility.FromJson<MapData>(ta.text) : null;
+            var m = ta != null ? JsonUtility.FromJson<MapData>(ta.text) : null;
+            m?.ConnectDeadEnds(40f);
+            return m;
+        }
+
+        /// <summary>Tests: dead ends joined to a nearby road.</summary>
+        [System.NonSerialized] public int DeadEndsJoined;
+
+        /// <summary>
+        /// Roads that stop in the middle of the map (7 in Huzurevleri, each 5–32 m from another road: the extract cut
+        /// them or OSM has them unfinished) looked chopped off (Zeynel, 2026-11-29). Join each to the nearest point of
+        /// another road with a short street, unless the gap is longer than maxGap or the link would cross a building.
+        /// Map-edge ends stay as they are.
+        /// </summary>
+        public void ConnectDeadEnds(float maxGap)
+        {
+            if (nodes == null || roads == null) return;
+            var nodeList = new List<MapNode>(nodes);
+            var roadList = new List<MapRoad>(roads);
+            var uses = new int[nodes.Length];
+            foreach (var r in roads)
+                for (int i = 0; i < r.nodes.Length; i++) uses[r.nodes[i]] += (i == 0 || i == r.nodes.Length - 1) ? 2 : 1;
+            var polys = new List<Vector2[]>();
+            if (buildings != null) foreach (var b in buildings) if (b.pts != null && b.pts.Length >= 6) polys.Add(Poly(b.pts));
+            bool Blocked(Vector2 a, Vector2 b)
+            {
+                float L = (b - a).magnitude; var d = (b - a) / Mathf.Max(L, 1e-4f); var nrm = new Vector2(-d.y, d.x);
+                for (float t = 1.5f; t < L - 1f; t += 1f)
+                    for (int k = -1; k <= 1; k++)
+                    {
+                        var q = a + d * t + nrm * (k * 2.5f);
+                        foreach (var p in polys) if (RoadNet.Inside(p, q)) return true;
+                    }
+                return false;
+            }
+            for (int ri = 0; ri < roads.Length; ri++)
+            {
+                var r = roads[ri];
+                foreach (int k in new[] { r.nodes[0], r.nodes[r.nodes.Length - 1] })
+                {
+                    if (uses[k] != 2) continue;                                   // shared or already a junction
+                    var e = new Vector2(nodes[k].x, nodes[k].z);
+                    if (Mathf.Abs(e.x) > half - 5 || Mathf.Abs(e.y) > half - 5) continue;   // the map's edge
+                    int bestRoad = -1, bestSeg = -1; float bestD = maxGap; Vector2 bestQ = default; float bestT = 0;
+                    for (int rj = 0; rj < roadList.Count; rj++)
+                    {
+                        if (rj == ri) continue;
+                        var rr = roadList[rj];
+                        for (int i = 0; i + 1 < rr.nodes.Length; i++)
+                        {
+                            var a = new Vector2(nodeList[rr.nodes[i]].x, nodeList[rr.nodes[i]].z);
+                            var b = new Vector2(nodeList[rr.nodes[i + 1]].x, nodeList[rr.nodes[i + 1]].z);
+                            var ab = b - a; float l2 = ab.sqrMagnitude; if (l2 < 1e-6f) continue;
+                            float t = Mathf.Clamp01(Vector2.Dot(e - a, ab) / l2);
+                            var q = a + ab * t; float d = (q - e).magnitude;
+                            if (d < bestD && d > .5f) { bestD = d; bestRoad = rj; bestSeg = i; bestQ = q; bestT = t * Mathf.Sqrt(l2); }
+                        }
+                    }
+                    if (bestRoad < 0 || Blocked(e, bestQ)) continue;
+                    var tr = roadList[bestRoad];
+                    float segLen = (new Vector2(nodeList[tr.nodes[bestSeg + 1]].x, nodeList[tr.nodes[bestSeg + 1]].z) - new Vector2(nodeList[tr.nodes[bestSeg]].x, nodeList[tr.nodes[bestSeg]].z)).magnitude;
+                    int qi;
+                    if (bestT < 2f) qi = tr.nodes[bestSeg];                         // close to a vertex: use it
+                    else if (segLen - bestT < 2f) qi = tr.nodes[bestSeg + 1];
+                    else
+                    {   // split the target road at the joint
+                        qi = nodeList.Count; nodeList.Add(new MapNode { x = bestQ.x, z = bestQ.y });
+                        var nl = new List<int>(tr.nodes); nl.Insert(bestSeg + 1, qi); tr.nodes = nl.ToArray();
+                    }
+                    roadList.Add(new MapRoad { name = "", kind = r.kind, lanes = 2, oneway = false, nodes = new[] { k, qi } });
+                    uses[k] += 2;
+                    DeadEndsJoined++;
+                }
+            }
+            nodes = nodeList.ToArray(); roads = roadList.ToArray();
         }
 
         public static Vector2[] Poly(float[] pts)

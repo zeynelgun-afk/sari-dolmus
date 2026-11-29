@@ -109,7 +109,7 @@ namespace SariDolmus
 
         void Awake()
         {
-            Rng.Reset();
+            Rng.Reset(); StopModel.StopColliders = 0;
             Traffic.RedLightFines = 0;
             QualityMenu.Init();
             // 60 fps with vsync: drawing faster than the display only burns CPU/GPU (and battery)
