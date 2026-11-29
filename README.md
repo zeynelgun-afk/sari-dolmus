@@ -6,6 +6,11 @@ Adana'da, Çukurova'nın Huzurevleri Mahallesi'nde (İTİMAT 4 hattı) dolmuş s
 - [Son sürüm](../../releases/latest) sayfasından `SariDolmus_Kurulum_x.y.z.exe` dosyasını indirip çalıştır. Kurulum yönetici izni istemez.
 - Kurulu oyun açılışta yeni sürüm olup olmadığına bakar. Varsa menüde "Güncelle" çıkar.
 
+## İndir ve oyna (Linux)
+- [Son sürüm](../../releases/latest) sayfasından `SariDolmus_Linux_x.y.z.tar.gz` dosyasını indir, açıp `./SariDolmus.x86_64` ile çalıştır. Vulkan destekli bir ekran kartı sürücüsü gerekir.
+- Repodan kurmak (uygulama menüsüne de ekler): `tools/install-linux.sh <açılan_klasör>`. Kaldırmak: `tools/install-linux.sh --remove`.
+- Linux sürümünde oyun içi güncelleme yok; yeni sürümü aynı yolla indirip kur.
+
 ## Tuşlar
 - W A S D: sür
 - Boşluk: el freni

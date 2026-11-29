@@ -11,7 +11,7 @@ namespace SariDolmus
     /// GameVersion.UpdateRepo; if its tag (vX.Y.Z) is newer than GameVersion.Current and it has a
     /// "*Kurulum*.exe" asset, the menus offer "Güncelle". The click downloads the setup to %TEMP% and starts it
     /// quietly (/Q: reinstalls over the old version and starts the game again), then quits.
-    /// Off in the editor, in AutoShot runs, when the repo is empty or the setting is off.
+    /// Off in the editor, in AutoShot runs, on non-Windows players, when the repo is empty or the setting is off.
     /// </summary>
     public class Updater : MonoBehaviour
     {
@@ -32,6 +32,8 @@ namespace SariDolmus
         IEnumerator Start()
         {
             if (Application.isEditor || string.IsNullOrEmpty(GameVersion.UpdateRepo) || !GameSettings.CheckUpdates) yield break;
+            // the update asset is the Windows setup exe; other players (Linux) are updated by rebuilding
+            if (Application.platform != RuntimePlatform.WindowsPlayer) yield break;
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-sdShots") >= 0) yield break;
             using (var req = UnityWebRequest.Get("https://api.github.com/repos/" + GameVersion.UpdateRepo + "/releases/latest"))
             {

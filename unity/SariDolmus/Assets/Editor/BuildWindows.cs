@@ -7,7 +7,7 @@ using UnityEngine;
 namespace SariDolmus.EditorTools
 {
     /// <summary>
-    /// Windows player build (64-bit, Mono). Batch:
+    /// Windows / Linux player build (64-bit, Mono). Batch:
     ///   tools/unity-test.ps1 method SariDolmus.EditorTools.BuildWindows.Build   (output: -sdBuildOut &lt;absDir&gt;, default &lt;repo&gt;/Build/SariDolmus)
     /// Then tools/make-installer.ps1 packs the folder into a single setup exe.
     /// Before building it generates, under Assets/Generated/Build:
@@ -22,13 +22,20 @@ namespace SariDolmus.EditorTools
         const string Keep = Gen + "/Resources/ShaderKeep";
 
         [MenuItem("Sarı Dolmuş/Windows için derle")]
-        public static void Build()
+        public static void Build() => Run(BuildTarget.StandaloneWindows64, "SariDolmus.exe", "SariDolmus");
+
+        /// <summary>Linux x86_64 player (Mono, Vulkan; OpenGL Core listed as fallback). Output: SD_BUILD_OUT / -sdBuildOut,
+        /// default &lt;repo&gt;/Build/SariDolmus-Linux; run it with ./SariDolmus.x86_64.</summary>
+        [MenuItem("Sarı Dolmuş/Linux için derle")]
+        public static void BuildLinux() => Run(BuildTarget.StandaloneLinux64, "SariDolmus.x86_64", "SariDolmus-Linux");
+
+        static void Run(BuildTarget target, string exeName, string defaultDir)
         {
             string repo = Path.GetFullPath(Path.Combine(Application.dataPath, "../../.."));
             // the project usually builds from its mirror copy (%TEMP%), so the real repo path comes from outside:
             // SD_BUILD_OUT (set by tools/release.ps1 / the caller) or -sdBuildOut <dir>
             string outDir = System.Environment.GetEnvironmentVariable("SD_BUILD_OUT");
-            if (string.IsNullOrEmpty(outDir)) outDir = Arg("-sdBuildOut") ?? Path.Combine(repo, "Build", "SariDolmus");
+            if (string.IsNullOrEmpty(outDir)) outDir = Arg("-sdBuildOut") ?? Path.Combine(repo, "Build", defaultDir);
             if (AssetDatabase.IsValidFolder(Gen)) AssetDatabase.DeleteAsset(Gen);   // regenerated every build
             Directory.CreateDirectory(Keep);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
@@ -46,13 +53,18 @@ namespace SariDolmus.EditorTools
             // D3D11 first, like the editor and the AutoShot runs: the D3D12 player measured ~2× slower frames here
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { UnityEngine.Rendering.GraphicsDeviceType.Direct3D11, UnityEngine.Rendering.GraphicsDeviceType.Direct3D12 });
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneLinux64, false);
+            // Vulkan first. OpenGL Core must stay in the list even though it is never picked here: a Vulkan-only player
+            // hung at window creation under X11/XWayland (KDE Wayland session). The build reports one shader error for
+            // it (URP Lit exceeds GL Core's 14 constant buffer slots, X4567); that only affects the unused GL fallback.
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneLinux64, new[] { UnityEngine.Rendering.GraphicsDeviceType.Vulkan, UnityEngine.Rendering.GraphicsDeviceType.OpenGLCore });
 
             if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
             var opts = new BuildPlayerOptions
             {
                 scenes = System.IO.File.Exists(MapScene.Path) ? new[] { "Assets/Scenes/SampleScene.unity", MapScene.Path } : new[] { "Assets/Scenes/SampleScene.unity" },
-                target = BuildTarget.StandaloneWindows64,
-                locationPathName = Path.Combine(outDir, "SariDolmus.exe"),
+                target = target,
+                locationPathName = Path.Combine(outDir, exeName),
                 options = BuildOptions.None,
             };
             var report = BuildPipeline.BuildPlayer(opts);

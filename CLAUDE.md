@@ -29,6 +29,15 @@ Alt klasörlerin kendi notları var: [unity/CLAUDE.md](unity/CLAUDE.md), [blende
     - Oyun, kullanıcının son ekran ayarıyla açılır (`HKCU\Software\SariDolmus\Sari Dolmus`, şu an 2880×1659); ölçümler buna göre değişir.
     - `-screen-width/-height/-fullscreen` argümanları bu kayda yazılır; testten sonra eski değerleri geri koy.
 
+- Linux sürümü (CachyOS makinesi; editör `~/Unity/Hub/Editor/6000.6.9f1/Editor/Unity`, lisans Unity Hub'dan):
+  - Bu makinede editör varsayılan olarak OpenGL açılıyor ve OpenGL'de APV bake yapılmıyor (`Lightmapping.Bake = False`). Bake ve derlemede her zaman `-force-vulkan` ver.
+  - bake: `Unity -batchmode -force-vulkan -projectPath unity/SariDolmus -executeMethod SariDolmus.EditorTools.CityBake.BuildAndBake` (OsmBake.Bake için `-quit` de ekle; ~22 dk)
+  - derleme: `SD_BUILD_OUT=$PWD/Build/SariDolmus-Linux Unity -batchmode -force-vulkan -projectPath unity/SariDolmus -executeMethod SariDolmus.EditorTools.BuildWindows.BuildLinux` (~10 dk). API listesi Vulkan + OpenGL Core. OpenGL Core yüzünden raporda errors=1 çıkar (URP Lit "maximum cbuffer exceeded", X4567); kullanılmayan yedeği etkiler, zararsız. Listeden çıkarma: yalnız Vulkan'lı oyuncu X11/XWayland'de pencere açarken sonsuza kadar takıldı (2026-11-29). Takılmayı `timeout` öldürmüyor, `-s KILL` ver. Wayland için `-force-wayland` da çalışıyor.
+  - kurulum: `tools/install-linux.sh` → `~/Oyunlar/SariDolmus` + uygulama menüsü; kaldırma `--remove`. Oyun içi güncelleyici Linux'ta kapalı (Windows kurulum exe'si indiriyor).
+  - Linux'tan Windows yayını: editöre Windows Build Support (Mono) modülü kurulu (`PlaybackEngines/WindowsStandaloneSupport`). `BuildWindows.Build` aynı komutla çalışır (`SD_BUILD_OUT=$PWD/Build/SariDolmus`); kurulum exe'si `tools/make-installer.sh` (aynı `Setup.cs`, Unity'nin içindeki Roslyn + .NET Framework 4.7.1 referanslarıyla derlenir). Yayına ayrıca `SariDolmus_Linux_<sürüm>.tar.gz` eklenir; güncelleyici yalnız `*Kurulum*.exe` aradığı için çakışmaz.
+  - Bake ve derleme asıl projede çalışır (Windows'taki `%TEMP%` kopyası yok): `ProjectSettings`, `Assets/Settings`, sahne ve `LightingData` dosyaları değişir. Bunları commit etme; sahneler bu makinenin `Assets/Generated` GUID'lerine bağlanır.
+  - AutoShot'un 0–60 ve tam kilit ölçümleri trafik yüzünden ara sıra bozuluyor: koşulardan biri 20,0 s (zaman aşımı) ya da büyük yarıçap verir, takılan koşu her seferinde değişir. Fizik hatası değil; iki koşuya birden bak.
+
 ## MCP
 - **blender** (`mcp-for-blender`): local scope'ta kayıtlı, telemetri kapalı. Blender açılıp N paneli → "MCP for Blender" → sunucu başlatılmalı (port 9876). Tekrarlanabilir modeller yine `blender/make_*.py` içine yazılır; MCP sadece deneme ve kontrol için.
 - **UnityMCP** (`com.coplaydev.unity-mcp` 10.3.0, OpenUPM): `http://127.0.0.1:8090/mcp`.
