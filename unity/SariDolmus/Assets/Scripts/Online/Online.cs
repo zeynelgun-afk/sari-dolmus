@@ -46,7 +46,7 @@ namespace SariDolmus
         }
 
         // "pos": id, n(ame), x, z, h(eading), v(speed), p(aint) · "v" (voice): id, s(eq), d(ata, base64 μ-law)
-        [Serializable] class Pos { public string id; public string n; public float x, z, h, v; public int p; public int s; public string d; }
+        [Serializable] class Pos { public string id; public string n; public float x, z, h, v; public int p; public int s; public string d; public int k; }   // k: vehicle (0 J10; old clients omit it)
         [Serializable] class Inner { public string type; public string @event; public string status; public Pos payload; }
         [Serializable] class Env { public string topic; public string @event; public Inner payload; }
 
@@ -159,9 +159,10 @@ namespace SariDolmus
                 return;
             }
             if (env.payload.@event != "pos") return;
+            if (peers.TryGetValue(pos.id, out var old) && old.model.Spec.Id != VehicleSpec.ById(pos.k).Id) { Destroy(old.go); peers.Remove(pos.id); }   // switched vehicle
             if (!peers.TryGetValue(pos.id, out var peer)) { peer = Spawn(pos); peers[pos.id] = peer; RebuildHud(); }
             if (peer.name != pos.n) { peer.name = string.IsNullOrEmpty(pos.n) ? "Şoför" : pos.n; peer.tag.text = peer.name; RebuildHud(); }
-            if (peer.paint != pos.p && pos.p >= 0 && pos.p < Shop.Looks[Shop.Paint].opts.Length) { peer.paint = pos.p; peer.model.SetPaint(Shop.Looks[Shop.Paint].opts[pos.p].color); }
+            if (peer.paint != pos.p && pos.p >= 0 && pos.p < Shop.Looks[Shop.Paint].opts.Length) { peer.paint = pos.p; peer.model.SetPaint(pos.p == 0 ? peer.model.Spec.FactoryPaint : Shop.Looks[Shop.Paint].opts[pos.p].color); }
             // keep the last two snapshots
             var s = peer.a; peer.a = peer.b; peer.b = s;
             s.t = Time.time; s.x = pos.x; s.z = pos.z; s.h = pos.h; s.v = pos.v;
@@ -220,6 +221,7 @@ namespace SariDolmus
             sb.Append("\",\"x\":").Append(b.X.ToString("F2", inv)).Append(",\"z\":").Append(b.Z.ToString("F2", inv))
               .Append(",\"h\":").Append(b.H.ToString("F3", inv)).Append(",\"v\":").Append(b.V.ToString("F2", inv))
               .Append(",\"p\":").Append(game.shop != null ? game.shop.Picked(Shop.Paint) : 0)
+              .Append(",\"k\":").Append(b.Spec.Id)
               .Append("}},\"ref\":\"").Append(++refN).Append("\",\"join_ref\":\"1\"}");
             return sb.ToString();
         }
@@ -262,9 +264,10 @@ namespace SariDolmus
             var p = new Peer { id = pos.id, name = string.IsNullOrEmpty(pos.n) ? "Şoför" : pos.n };
             p.go = new GameObject("Online_" + pos.id);
             p.go.transform.SetParent(transform, false);
-            p.model = BusModel.Create(p.go.transform);
+            var spec = VehicleSpec.ById(pos.k);   // the other driver's vehicle (J10 or e-JEST)
+            p.model = BusModel.Create(p.go.transform, spec);
             var col = p.go.AddComponent<BoxCollider>();
-            col.center = new Vector3(0, 1.55f, -.15f); col.size = new Vector3(2.0f, 2.2f, 6.8f);
+            col.center = spec.ColCenter; col.size = spec.ColSize;
             var rb = p.go.AddComponent<Rigidbody>(); rb.isKinematic = true; rb.interpolation = RigidbodyInterpolation.None;
             var tagT = new GameObject("NameTag").transform;
             tagT.SetParent(p.go.transform, false);

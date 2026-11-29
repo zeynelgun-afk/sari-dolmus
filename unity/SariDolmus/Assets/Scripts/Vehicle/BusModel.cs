@@ -26,7 +26,10 @@ namespace SariDolmus
         static readonly Vector3 DialAxis = new Vector3(0, .423f, -.906f).normalized;
         // dash fan aims at the driver (JS (1.12, 0.28, -0.55) with Unity x = -JS x)
         static readonly Vector3 FanAxis = new Vector3(-1.12f, .28f, -.55f).normalized;
-        public const float GaugeMaxKmh = 200f, GaugeMaxRpm = 5000f, GaugeSweep = 270f;
+        public const float GaugeSweep = 270f;
+        [System.NonSerialized] public VehicleSpec Spec = VehicleSpec.J10;   // which model / mount points (VehicleSpec)
+        float GaugeMaxKmh => Spec.GaugeMaxKmh;
+        float GaugeMaxRpm => Spec.GaugeMaxRpm;
         Person driver;
         readonly List<Person> seated = new List<Person>();
         public const float BodyPivotY = 0.75f;
@@ -34,12 +37,13 @@ namespace SariDolmus
         // steering column axis in bus space (Unity x = -JS x; this axis has no x)
         static readonly Vector3 ColumnAxis = new Vector3(0, .42f, -.9f).normalized;
 
-        public static BusModel Create(Transform parent)
+        public static BusModel Create(Transform parent, VehicleSpec spec = null)
         {
             var go = new GameObject("Dolmus");
             go.transform.SetParent(parent, false);
             var m = go.AddComponent<BusModel>();
-            var prefab = Resources.Load<GameObject>("Models/Dolmus");
+            m.Spec = spec ?? VehicleSpec.J10;
+            var prefab = Resources.Load<GameObject>("Models/" + m.Spec.Model);
             if (prefab != null) m.FromModel(prefab); else m.Placeholder();
             return m;
         }
@@ -91,6 +95,8 @@ namespace SariDolmus
                     else if (n.Contains("gauges")) MatLib.SetEmission(mat, MatLib.Hex(0x9fd8c8) * .35f);     // cluster LCDs
                     else if (n.Contains("displaytext")) MatLib.SetEmission(mat, MatLib.Hex(0x8feaff) * 1.2f); // radio + LCD digits
                     else if (n.Contains("ledgreen")) MatLib.SetEmission(mat, MatLib.Hex(0x3cff6a) * 1f);      // A/C indicator
+                    else if (n.Contains("woodtrim")) Textured(mat, WoodGrain != null ? WoodGrain : (WoodGrain = MakeWood()));                    // J10 burl trim
+                    else if (n.Contains("seatfabric")) Textured(mat, SeatCloth != null ? SeatCloth : (SeatCloth = MakeSeatCloth()));             // speckled seat cloth
                 }
             foreach (var r in GetComponentsInChildren<Renderer>()) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             CollectShopMaterials();
@@ -98,7 +104,7 @@ namespace SariDolmus
             // soft cabin light so the interior is readable under the roof's shadow
             var lightGo = new GameObject("CabinLight");
             lightGo.transform.SetParent(body, false);
-            lightGo.transform.localPosition = new Vector3(0, 2.55f - BodyPivotY, -0.8f);
+            lightGo.transform.localPosition = Spec.CabinLight - new Vector3(0, BodyPivotY, 0);
             var l = lightGo.AddComponent<Light>();
             l.type = LightType.Point; l.range = 5.5f; l.intensity = 1.6f; l.color = MatLib.Hex(0xfff1dc); l.shadows = LightShadows.None;
 
@@ -109,6 +115,50 @@ namespace SariDolmus
             }
             RouteBoard();
         }
+
+        // ---------- procedural interior textures (UVs: make_dolmus.py box projection, 4 tiles per metre) ----------
+        static Texture2D WoodGrain, SeatCloth;   // Unity null check (a scene reload can unload them)
+
+        static void Textured(Material m, Texture2D t)
+        {
+            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", t);
+            MatLib.SetColor(m, Color.white);   // the texture carries the colour
+        }
+
+        static Texture2D NewTex(int n, System.Func<int, int, Color> f)
+        {
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, anisoLevel = 4 };
+            var px = new Color[n * n];
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) px[y * n + x] = f(x, y);
+            t.SetPixels(px); t.Apply(true, true);
+            return t;
+        }
+
+        /// <summary>Burl walnut: dark knots and wavy reddish-brown rings (Perlin warped), tiles seamlessly enough at 25 cm.</summary>
+        static Texture2D MakeWood() => NewTex(256, (x, y) =>
+        {
+            float u = x / 256f, v = y / 256f;
+            float warp = Mathf.PerlinNoise(u * 6f, v * 6f) * 2.2f + Mathf.PerlinNoise(u * 17f + 3, v * 17f + 7) * .6f;
+            float ring = Mathf.Sin((v * 9f + warp) * Mathf.PI * 2f) * .5f + .5f;
+            float knot = Mathf.Clamp01((Mathf.PerlinNoise(u * 11f + 40, v * 11f + 40) - .62f) * 5f);
+            float k = Mathf.Lerp(.72f, 1.1f, ring) * (1 - knot * .55f);
+            var light = new Color(.62f, .27f, .12f); var dark = new Color(.25f, .09f, .04f);
+            var c = Color.Lerp(dark, light, k * .9f);
+            c.a = 1; return c;
+        });
+
+        /// <summary>Mid-grey seat cloth with dark squiggles and small yellow / red flecks (Karsan J10 front seats).</summary>
+        static Texture2D MakeSeatCloth() => NewTex(128, (x, y) =>
+        {
+            float u = x / 128f, v = y / 128f;
+            float weave = ((x + y) % 2 == 0 ? .03f : -.03f) + (MatLib.Hash(x, y, 501) - .5f) * .06f;
+            float sw = Mathf.Abs(Mathf.Sin((u * 5f + Mathf.PerlinNoise(u * 4f, v * 4f) * 1.5f) * Mathf.PI * 2f + v * 9f));
+            float g = .47f + weave - (sw < .12f ? .16f : 0);
+            var c = new Color(g, g * 1.01f, g * 1.04f);
+            float h = MatLib.Hash(x / 6, y / 6, 502);
+            if (h > .93f && (x % 6) < 2 && (y % 6) < 2) c = MatLib.Hash(x / 6, y / 6, 503) > .5f ? new Color(.92f, .74f, .16f) : new Color(.78f, .2f, .16f);
+            c.a = 1; return c;
+        });
 
         // ---------- night: instrument lighting ----------
         Light dashGlow;
@@ -153,8 +203,8 @@ namespace SariDolmus
         {
             var board = new GameObject("GuzergahTabelasi").transform;
             board.SetParent(body, false);
-            board.localPosition = new Vector3(0, 2.36f - BodyPivotY, 2.74f);   // just behind the near-upright J9 screen (inner face z ≈ 2.86 here)
-            board.localRotation = Quaternion.Euler(-12, 0, 0);
+            board.localPosition = Spec.Board - new Vector3(0, BodyPivotY, 0);   // J10: just behind the near-upright screen (inner face z ≈ 2.86)
+            board.localRotation = Quaternion.Euler(Spec.BoardTilt, 0, 0);
             boardMat = MatLib.Make(Color.white, .3f);   // own material: the shop recolours it
             SimpleCar.Part(board.gameObject, PrimitiveType.Cube, Vector3.zero, new Vector3(1.25f, .26f, .015f), boardMat);
             // real map: Adana's İTİMAT 4 line (Çarşı – Tellidere – Huzurevi – Esentepe – Kurttepe, docs/HARITA_OSM.md)
@@ -235,7 +285,7 @@ namespace SariDolmus
             {
                 fringe = new GameObject("Sacak").transform;
                 fringe.SetParent(body, false);
-                fringe.localPosition = new Vector3(0, 2.50f - BodyPivotY, 2.775f);
+                fringe.localPosition = Spec.Fringe - new Vector3(0, BodyPivotY, 0);
                 var velvet = MatLib.Make(velvetColor, .05f);
                 velvetMats.Add(velvet);
                 var gold = MatLib.Flat(MatLib.Hex(0xd4a42a), .6f, .6f);
@@ -264,7 +314,7 @@ namespace SariDolmus
                 sticker.SetParent(body, false);
                 // no flip: a TextMesh reads correctly from its -z side, i.e. from behind the bus here
                 // (AutoShot 17_shop_rear showed it mirrored with a 180° turn)
-                sticker.localPosition = new Vector3(0, 2.36f - BodyPivotY, -3.562f);
+                sticker.localPosition = Spec.Sticker - new Vector3(0, BodyPivotY, 0);
                 stickerText = StreetFurniture.Label(sticker, text, Vector3.zero, .028f, MatLib.Hex(0xf4f1e8));
                 stickerText.fontStyle = FontStyle.Bold;
             }
@@ -380,7 +430,7 @@ namespace SariDolmus
         {
             if (!door) return;
             float o1 = Mathf.Min(1, t / .25f), o2 = Mathf.Max(0, (t - .25f) / .75f);
-            door.localPosition = doorClosedPos + new Vector3(.12f * o1, 0, -1.1f * o2 * (2 - o2));
+            door.localPosition = doorClosedPos + new Vector3(Spec.DoorOut * o1, 0, Spec.DoorBack * o2 * (2 - o2));
         }
 
         public void SetBrakeLights(bool on)

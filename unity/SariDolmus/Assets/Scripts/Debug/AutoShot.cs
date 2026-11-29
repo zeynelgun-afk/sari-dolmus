@@ -32,6 +32,8 @@ namespace SariDolmus
             Game game = null;
             while ((game = FindAnyObjectByType<Game>()) == null) yield return null;
             yield return Wait(1f);
+            yield return ScreenWithHud("00_menu_start");   // IMGUI is only in the real back buffer, not in Shot()
+            Log($"vehicle: {game.bus.Spec.Name} electric={game.bus.Spec.Electric} mass={game.bus.Mass:F0} kg model={(game.bus.model.body != null && game.bus.model.steeringWheel != null ? "ok" : "MISSING")} seats={game.bus.model.seats.Count} (expect 14)");
             game.StartGame();
             if (Game.Osm) { yield return OsmShots(game); Quit(); yield break; }
             var rig = game.rig; var bus = game.bus;
@@ -387,13 +389,17 @@ namespace SariDolmus
             game.mission.Money = 3000;
             yield return null;
             bool clicked = screen.TestClickPerf(Shop.Engine);
-            Log($"shop3d: visible={screen.Visible} icons={screen.IconCount} click engine={clicked} level={shop.Level(Shop.Engine)} money={game.mission.Money} (expect True 37 True 1 2600)");
+            Log($"shop3d: visible={screen.Visible} icons={screen.IconCount} click engine={clicked} level={shop.Level(Shop.Engine)} money={game.mission.Money} (expect True 40 True 1 2600)");
             ShowCustomLook(shop);
             yield return RealWait(2f);   // showroom camera swings to the front-right three-quarter view
             yield return Shot(game, "16_shop_showroom");
             screen.TestShowTab(1);
             yield return RealWait(.3f);
             yield return Shot(game, "16b_shop_looks");
+            screen.TestShowTab(2);
+            yield return RealWait(.4f);
+            yield return Shot(game, "16c_shop_vehicles");
+            Log($"shop vehicles: current={shop.CurrentVehicle} owns e-JEST={shop.OwnsVehicle(1)} price={Shop.VehiclePrice[1]} (expect 0 False 12000)");
             game.mission.Money = before;
             shop.TestResetSave();
             screen.TestShowTab(0);
@@ -503,6 +509,7 @@ namespace SariDolmus
             game.PedestrianHitEnabled = false;
             int maxDeg = 0; RoadNet.Node hub = null;
             foreach (var n in net.Nodes) if (n.edges.Count > maxDeg || (n.signal && hub != null && !hub.signal && n.edges.Count >= 3)) { maxDeg = n.edges.Count; hub = n; }
+            Log($"osm roads vs buildings: buildings left out of the lanes={oc.SkippedBuildings} side streets without parking strip={net.ParkingDropped}");
             Log($"osm map: nodes={net.Nodes.Count} edges={net.Edges.Count} buildings={oc.BuildingPolys.Count} windows={oc.Windows} balconies={oc.BalconyCount} " +
                 $"trees={oc.Trees} lamps={oc.Lamps} zebras={oc.Zebras.Count} stops={game.mission.Stops.Count} signs={CityBuilder.ShopSigns.Count}");
             Log($"osm bus start ({bus.X:F1}, {bus.Z:F1}) H={bus.H:F2}; target stop '{game.mission.Target.name}' at ({game.mission.Target.px:F0}, {game.mission.Target.pz:F0}); İTİMAT 4 line stops={game.mission.LineStops} of {game.mission.Stops.Count}");
@@ -511,12 +518,14 @@ namespace SariDolmus
             yield return Shot(game, "osm_01_chase");
             rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.5f);
             yield return Shot(game, "osm_02_driver");
+            Log($"windscreen from the cab: mean brightness {lastShotWindscreen:F0} (expect > 70; ~38 when the rain layer drew black)");
             rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 3.5f); yield return Wait(1f);
             yield return Shot(game, "osm_03_top");
             rig.mode = CameraRig.Chase; rig.SetOrbit(-1.2f, .3f, 1.3f); yield return Wait(1.2f);
             yield return Shot(game, "osm_04_kerb_side");
             rig.SetOrbit(1.2f, .3f, 1.3f); yield return Wait(1.2f);
             yield return Shot(game, "osm_05_other_side");
+            yield return OsmNavAndObstacles(game);
 
             // drive along the boulevard
             rig.SetOrbit(0, .45f, 1f);
@@ -624,6 +633,74 @@ namespace SariDolmus
                 $"graphics driver {UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() / 1048576f:F0} MB");
         }
 
+        /// <summary>
+        /// Real map: GPS route to the first stop (length vs straight line, the minimap and big map saved as PNG), and
+        /// solid tree trunks (drive at one from 9 m: the van must stop in front of it, not end up past it).
+        /// </summary>
+        IEnumerator OsmNavAndObstacles(Game game)
+        {
+            var bus = game.bus; var oc = game.osmCity; var route = game.mapRoute; var hud = FindAnyObjectByType<Hud>();
+            yield return Wait(1.2f);
+            var st = game.mission.Target;
+            float straight = new Vector2(st.px - bus.X, st.pz - bus.Z).magnitude;
+            Log($"nav: route={route != null && route.HasRoute} length={(route != null ? route.Length : 0):F0} m straight={straight:F0} m (expect route, length >= straight) obstacles={game.ObstacleColliders}");
+            yield return ScreenWithHud("00b_hud_driving");
+            game.SetPaused(true); yield return RealWait(.3f);
+            yield return ScreenWithHud("00c_menu_pause");
+            game.SetPaused(false); yield return RealWait(.2f);
+            if (hud != null)
+            {
+                game.MapOpen = true; yield return RealWait(.4f);
+                yield return ScreenWithHud("00d_bigmap_hud");
+                game.MapOpen = false; yield return RealWait(.2f);
+                SaveRT(hud.MapTexture(false), "osm_17_minimap");
+                game.MapOpen = true; yield return RealWait(.4f);
+                SaveRT(hud.MapTexture(true), "osm_18_bigmap");
+                game.MapOpen = false; yield return RealWait(.2f);
+            }
+            // a tree with 12 m of open ground south of it
+            Vector3 tree = default; bool found = false;
+            foreach (var t in CityBuilder.TreeCanopies)
+            {
+                bool clear = true;
+                for (float d = 2; d <= 12 && clear; d += 1.5f)
+                    if (oc.InsideBuildingPad(new Vector2(t.x, t.y - d), 1.6f)) clear = false;
+                foreach (var o in CityBuilder.TreeCanopies) if (o != t && Mathf.Abs(o.x - t.x) < 2f && o.y < t.y && o.y > t.y - 12) clear = false;
+                if (clear) { tree = t; found = true; break; }
+            }
+            float sx = bus.X, sz = bus.Z, sh = bus.H;
+            if (found)
+            {
+                bus.Teleport(tree.x, tree.y - 9, 0);
+                yield return Wait(.3f);
+                Inp.Auto = default; Inp.Auto.up = true; yield return Wait(3.5f); Inp.Auto = default; Inp.Auto.brake = true; yield return Wait(.6f); Inp.Auto = default;
+                float front = bus.Z + bus.Spec.HitFrontZ - .1f;
+                Log($"tree trunk: tree at ({tree.x:F1}, {tree.y:F1}), van front z={front:F1} → {(front < tree.y + .5f ? "stopped by the trunk" : "DROVE THROUGH")} (expect stopped)");
+            }
+            else Log("tree trunk: no clear tree found");
+            bus.Teleport(sx, sz, sh); yield return Wait(.5f);   // back to the start street for the driving shots
+        }
+
+        /// <summary>Whole window incl. the IMGUI HUD / menus (players only; batch editors have no back buffer).</summary>
+        IEnumerator ScreenWithHud(string name)
+        {
+            if (Application.isBatchMode) yield break;
+            ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png"));
+            yield return RealWait(.5f);
+            Log("screen " + name);
+        }
+
+        void SaveRT(RenderTexture rt, string name)
+        {
+            if (rt == null) return;
+            var prev = RenderTexture.active; RenderTexture.active = rt;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply();
+            File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+            RenderTexture.active = prev; Destroy(tex);
+            Log("saved " + name);
+        }
+
         static Vector2 Centroid(float[] pts)
         {
             var c = Vector2.zero; int n = pts.Length / 2;
@@ -724,6 +801,11 @@ namespace SariDolmus
             var tex = new Texture2D(1280, 720, TextureFormat.RGB24, false);
             tex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
             tex.Apply();
+            {   // mean of the windscreen area in the driver's view (x 600–1000, y 180–320 from the top)
+                float sum = 0; int cnt = 0;
+                for (int y = 720 - 320; y < 720 - 180; y += 4) for (int x = 600; x < 1000; x += 4) { var c = tex.GetPixel(x, y); sum += (c.r + c.g + c.b) / 3f; cnt++; }
+                lastShotWindscreen = sum / cnt * 255f;
+            }
             File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
             RenderTexture.active = null;
             cam.targetTexture = null;
@@ -732,6 +814,7 @@ namespace SariDolmus
                 " H=" + game.bus.H.ToString("F2"));
         }
 
+        float lastShotWindscreen;
         static void Log(string s) => Debug.Log("[AutoShot] " + s);
     }
 }

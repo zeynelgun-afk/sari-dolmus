@@ -17,6 +17,7 @@ if (-not $blender) { throw "Blender not found. Install it from https://www.blend
 $models = Join-Path $root "unity\SariDolmus\Assets\Resources\Models"
 $jobs = @(
     @{ script = "make_dolmus.py"; args = @("--out", (Join-Path $models "Dolmus.fbx"), "--blend", (Join-Path $PSScriptRoot "out\Dolmus.blend")) },
+    @{ script = "make_ejest.py"; args = @("--out", (Join-Path $models "EJest.fbx"), "--blend", (Join-Path $PSScriptRoot "out\EJest.blend")) },
     @{ script = "make_car.py";    args = @("--out", (Join-Path $models "Car.fbx")) },
     @{ script = "make_van.py";    args = @("--kind", "van", "--out", (Join-Path $models "Van.fbx")) },
     @{ script = "make_van.py";    args = @("--kind", "pickup", "--out", (Join-Path $models "Pickup.fbx")) },

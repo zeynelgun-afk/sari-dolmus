@@ -17,7 +17,10 @@ namespace SariDolmus
     {
         public const int BuildingLayer = 9;   // wall colliders: the chase camera sphere-casts against these
         const float SW = 2.8f, Kerb = .2f, GF = 3.6f, FH = 3.0f, Bay = 3.4f;
-        static readonly int[] Walls = { 0xe8dcc4, 0xd9c2a0, 0xf1e6d2, 0xc9a98a, 0xe4d6bd, 0xd7cbb8, 0xbfae95, 0xe9e4da, 0xd8c7b5 };
+        // Huzurevleri's blocks are painted: salmon, peach, butter yellow, mint, sky blue, terracotta, lilac… with
+        // some cream and stone ones left (all beige before; the player noticed every building looked the same)
+        static readonly int[] Walls = { 0xe8dcc4, 0xd9c2a0, 0xf1e6d2, 0xc9a98a,
+                                        0xe8a492, 0xf0bd8c, 0xefd585, 0xb3d3ae, 0xa7c6dc, 0xd08867, 0xcbb4d4, 0xc9d19c, 0xe78f74, 0xe5bd74, 0x9fcfc6, 0xf3c6c0 };
         static readonly int[] GlassCols = { 0x5d6f82, 0x5d6f82, 0x6a7f94, 0x4e5d6d, 0xa8997f, 0x8d9ba8 };
         static readonly int[] SignCols = { 0xc8452f, 0x2f7d5b, 0x2b5fa8, 0xe0a020, 0x7a2f5c, 0x2a2d33, 0xf0f0f0 };
 
@@ -27,6 +30,8 @@ namespace SariDolmus
         public readonly List<float> BuildingHeights = new List<float>();
         /// <summary>Tests.</summary>
         public int Windows, BalconyCount, Trees, Lamps, Turunc, Pines;
+        /// <summary>Tests: map buildings left out because they stand in a road's traffic lanes.</summary>
+        public int SkippedBuildings;
         public Vector2 SampleTurunc, SamplePine;
 
         CellMeshes cells;
@@ -388,7 +393,9 @@ namespace SariDolmus
                 var a = Map.areas[i];
                 var poly = MapData.Poly(a.pts);
                 var m = a.kind == "parking" ? asph : a.kind == "construction" || a.kind == "farmland" ? soil : grass;
-                float y = a.kind == "parking" ? .025f : .04f + (i % 5) * .002f;
+                // under the asphalt (0.02): OSM grass / park polygons often reach the road centreline, and drawn at
+                // 0.04 they covered the carriageway (green on the road, 2026-11-29); the road now hides the overlap
+                float y = a.kind == "parking" ? .012f : .006f + (i % 4) * .0015f;
                 var tris = RoadNet.Triangulate(poly);
                 for (int k = 0; k < tris.Count; k += 3)
                 {
@@ -405,6 +412,7 @@ namespace SariDolmus
         {
             var poly = MapData.Poly(b.pts);
             if (poly.Length < 3) return;
+            if (Net.BlocksLanes(poly)) { SkippedBuildings++; return; }   // across the traffic lanes (e.g. the metro station box on the boulevard)
             if (RoadNet.SignedArea(poly) < 0) System.Array.Reverse(poly);   // CCW: outward = right of each edge
             float area = RoadNet.SignedArea(poly);
             float H(int k) => MatLib.Hash(bi, k, 4242);
@@ -632,8 +640,10 @@ namespace SariDolmus
                 }
                 else
                 {
-                    batch.Add(MeshBatch.Quad, P(u, 1.9f, .06f), glassRot, new Vector3(1.2f, 1.3f, 1), glass, false);
-                    batch.Box(P(u, 1.9f, .03f), rot, new Vector3(1.36f, 1.46f, .04f), sill, false, true);
+                    // the stone band's face is at +.06 (centre -.05, depth .22): the glass used to sit exactly on it and
+                    // z-fought (ground-floor windows flickering, 2026-11-29); the frame was buried inside the stone
+                    batch.Box(P(u, 1.9f, .08f), rot, new Vector3(1.36f, 1.46f, .04f), sill, false, true);   // proud frame .06–.10
+                    batch.Add(MeshBatch.Quad, P(u, 1.9f, .106f), glassRot, new Vector3(1.2f, 1.3f, 1), glass, false);
                 }
             }
             // upper floors: textured wall (frame + sill painted per bay/floor) and a glass pane per window
@@ -763,7 +773,7 @@ namespace SariDolmus
                     {
                         var p = RoadNet.PointAt(e, s, out var t); var r = RoadNet.Right(t) * side;
                         var at = p + r * (hw + .5f);
-                        if (InsideBuilding(at)) continue;
+                        if (InsideBuilding(at) || OnCarriageway(at)) continue;   // a lamp once stood in the middle of a road
                         var basePos = new Vector3(at.x, Kerb, at.y);
                         var head = basePos + Vector3.up * 6.6f - new Vector3(r.x, 0, r.y) * 1.2f;
                         batch.Add(MeshBatch.Cyl, basePos + Vector3.up * 3.3f, Quaternion.identity, new Vector3(.16f, 3.3f, .16f), pole);
@@ -907,6 +917,14 @@ namespace SariDolmus
         {
             var e = Net.Nearest(p, out _, out var lat);
             return e != null && Mathf.Abs(lat) < e.width / 2 + pad;
+        }
+
+        /// <summary>On some road's asphalt (another edge passing close by) or inside a junction's filled area.</summary>
+        bool OnCarriageway(Vector2 p)
+        {
+            if (OnRoad(p, -.15f)) return true;
+            foreach (var n in Net.Nodes) if (n.radius > 0 && (p - n.p).sqrMagnitude < n.radius * n.radius) return true;
+            return false;
         }
 
         bool OnSidewalk(Vector2 p)

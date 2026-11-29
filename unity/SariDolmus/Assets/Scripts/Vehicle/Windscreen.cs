@@ -14,12 +14,14 @@ namespace SariDolmus
     /// </summary>
     public class Windscreen : MonoBehaviour
     {
-        const float Lean = 14.74f, Y0 = 1.67f, Y1 = 2.52f, Width = 1.7f;
+        // glass geometry per vehicle (VehicleSpec: J10 from make_dolmus.py WS_*, e-JEST from make_ejest.py)
+        VehicleSpec spec = VehicleSpec.J10;
+        float Lean => spec.WsLean; float Y0 => spec.WsY0; float Y1 => spec.WsY1; float Width => spec.WsWidth;
+        float BladeLen => spec.WiperLen; float[] PivotX => spec.WiperX;   // glass-local x of the two pivots; blades park pointing +x
         const int TW = 256, TH = 128;
-        const float BladeLen = .74f, Sweep = 95f, Period = 1.5f, PivotUp = .05f;
-        static readonly float[] PivotX = { -.72f, -.02f };   // glass-local x of the two pivots; blades park pointing +x
+        const float Sweep = 95f, Period = 1.5f, PivotUp = .05f;
 
-        static float OuterZ(float y) => 3.067f - (y - 1.625f) * (.25f / .95f);
+        float OuterZ(float y) => spec.WsOuterZ(y);
 
         Texture2D tex;
         Color32[] px;
@@ -36,7 +38,7 @@ namespace SariDolmus
 
         public void Init(BusModel model, BusController b)
         {
-            bus = b;
+            bus = b; spec = model.Spec;
             height = (Y1 - Y0) / Mathf.Cos(Lean * Mathf.Deg2Rad);
             scale = TW / Width;
             var glass = new GameObject("Windscreen").transform;

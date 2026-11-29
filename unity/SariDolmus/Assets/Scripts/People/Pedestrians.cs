@@ -42,6 +42,7 @@ namespace SariDolmus
         static Vector2 RectPt(int i, int j, float t)
         {
             t = ((t % 4) + 4) % 4; int s = Mathf.FloorToInt(t); float f = t - s;
+            if (s > 3) { s = 0; f = 0; }   // t % 4 = -1e-8 → (+4) % 4 rounds to exactly 4.0f (IndexOutOfRange, seen 2026-11-29)
             return BlockCentre(i, j) + Vector2.Lerp(Corners[s], Corners[(s + 1) % 4], f);
         }
 

@@ -18,6 +18,8 @@ namespace SariDolmus
         public const int Cap = 14;
         public readonly List<Stop> Stops = new List<Stop>();
         public Stop Target, Origin;
+        /// <summary>GPS route (real map only, set by Game).</summary>
+        public MapRoute Route;
         public bool Pickup = true;
         public int Money, Aboard, Fare;
         /// <summary>Comfort upgrade (Shop): satisfied passengers add a tip, as a fraction of the fare.</summary>
@@ -135,7 +137,9 @@ namespace SariDolmus
         /// </summary>
         void NewPickup()
         {
-            Stop s; do s = PickStop(); while (s == Target);
+            Stop s;
+            if (Game.Osm) s = PickNear(new Vector2(bus.X, bus.Z), PickupMin, PickupMax, Target);   // the next fare is nearby
+            else do s = PickStop(); while (s == Target);
             Hailing = Rng.Next() < .4f;
             if (Hailing)
             {
@@ -169,12 +173,43 @@ namespace SariDolmus
             return Rng.Next() < .8f ? lineStops[Rng.Int(lineStops.Count)] : Stops[Rng.Int(Stops.Count)];
         }
         readonly List<Stop> lineStops = new List<Stop>();
+
+        // Real map: trips across the whole 1 km map took too long and got boring (Zeynel, 2026-11-29). Straight-line
+        // bands; the driving route is ~1.3–1.6× longer.
+        public const float PickupMin = 100f, PickupMax = 300f, DropMin = 150f, DropMax = 380f;   // routes ran ~1.3–1.8× these
+        readonly List<Stop> near = new List<Stop>();
+
+        /// <summary>A stop between min and max metres from `from` (not `not`): İTİMAT 4 line stops 4 times in 5, as in
+        /// PickStop; if the band is empty, the closest stop beyond min.</summary>
+        Stop PickNear(Vector2 from, float min, float max, Stop not)
+        {
+            var pool = lineStops.Count > 0 && Rng.Next() < .8f ? lineStops : Stops;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                near.Clear();
+                foreach (var st in pool)
+                {
+                    float d = new Vector2(st.px - from.x, st.pz - from.y).magnitude;
+                    if (st != not && d >= min && d <= max) near.Add(st);
+                }
+                if (near.Count > 0) return near[Rng.Int(near.Count)];
+                pool = Stops;
+            }
+            Stop best = null; float bd = float.MaxValue;
+            foreach (var st in Stops)
+            {
+                float d = new Vector2(st.px - from.x, st.pz - from.y).magnitude;
+                if (st != not && d >= min && d < bd) { bd = d; best = st; }
+            }
+            return best ?? Stops[Rng.Int(Stops.Count)];
+        }
         public int LineStops => lineStops.Count;   // tests
 
         void NewDrop()
         {
             Origin = Target; Stop s;
-            do s = PickStop(); while (new Vector2(s.px - Origin.px, s.pz - Origin.pz).magnitude < 70);
+            if (Game.Osm) s = PickNear(new Vector2(Origin.px, Origin.pz), DropMin, DropMax, Origin);
+            else do s = PickStop(); while (new Vector2(s.px - Origin.px, s.pz - Origin.pz).magnitude < 70);
             Target = s; Pickup = false; announced = false; SetTargetFx();
         }
 
@@ -233,17 +268,18 @@ namespace SariDolmus
         Vector2 DoorPt(float outOff)
         {
             var f = bus.Fwd; var r = bus.RightV;
-            return new Vector2(bus.X + r.x * outOff - f.x * .15f, bus.Z + r.z * outOff - f.z * .15f);
+            float dz = bus.Spec.DoorZ;   // door centre along the body (J10 -0.15, e-JEST -0.76)
+            return new Vector2(bus.X + r.x * outOff + f.x * dz, bus.Z + r.z * outOff + f.z * dz);
         }
 
         List<Vector2> Around()
         {
-            var f = bus.Fwd; var r = bus.RightV;
+            var f = bus.Fwd; var r = bus.RightV; float a = bus.Spec.AroundAhead, sd = bus.Spec.AroundSide;
             return new List<Vector2>
             {
-                // walk round the flat nose (front bumper at z ≈ 3.3)
-                new Vector2(bus.X + f.x * 4.0f - r.x * 1.9f, bus.Z + f.z * 4.0f - r.z * 1.9f),
-                new Vector2(bus.X + f.x * 4.0f + r.x * 1.9f, bus.Z + f.z * 4.0f + r.z * 1.9f),
+                // walk round the nose (J10 bumper at z ≈ 3.3, e-JEST 2.93)
+                new Vector2(bus.X + f.x * a - r.x * sd, bus.Z + f.z * a - r.z * sd),
+                new Vector2(bus.X + f.x * a + r.x * sd, bus.Z + f.z * a + r.z * sd),
             };
         }
 
@@ -327,8 +363,11 @@ namespace SariDolmus
 
             ring.Rotate(0, dt * Mathf.Rad2Deg, 0);
             var rp = ring.position; rp.y = .15f + Mathf.Sin(now * 3.3f) * .08f; ring.position = rp;
+            // real map: follow the GPS route (the straight line to the stop pointed through blocks of flats)
+            float aimX = Target.px, aimZ = Target.pz;
+            if (Route != null && Route.HasRoute) { aimX = Route.Ahead.x; aimZ = Route.Ahead.y; }
             arrow.SetPositionAndRotation(new Vector3(bus.X, 4.4f + Mathf.Sin(now * 4) * .15f, bus.Z),
-                Quaternion.Euler(0, Mathf.Atan2(Target.px - bus.X, Target.pz - bus.Z) * Mathf.Rad2Deg, 0));
+                Quaternion.Euler(0, Mathf.Atan2(aimX - bus.X, aimZ - bus.Z) * Mathf.Rad2Deg, 0));
         }
 
         public void SetArrowVisible(bool v) => arrow.gameObject.SetActive(v);

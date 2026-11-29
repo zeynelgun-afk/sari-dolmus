@@ -77,6 +77,11 @@ namespace SariDolmus
                 m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
                 m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
                 m.SetFloat("_ZWrite", 0);
+                // No "preserve specular" premultiply: URP's material validation adds _ALPHAPREMULTIPLY_ON to saved
+                // materials when it is on, so the build only kept that variant; runtime materials (without the
+                // keyword) fell back to the opaque one in the player and drew black (windscreen rain layer, 2026-11-29)
+                if (m.HasProperty("_BlendModePreserveSpecular")) m.SetFloat("_BlendModePreserveSpecular", 0);
+                m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
                 m.SetOverrideTag("RenderType", "Transparent");
                 m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 m.DisableKeyword("_ALPHATEST_ON");

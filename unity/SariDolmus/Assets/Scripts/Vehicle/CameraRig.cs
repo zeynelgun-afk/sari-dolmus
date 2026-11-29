@@ -10,7 +10,7 @@ namespace SariDolmus
     ///   street-lamp and signal poles/arms (CamObstacles)
     /// - trauma shake from impacts (BusController.LastImpact), Perlin based
     /// - interior: rides the rigidbody; the head leans against lateral/longitudinal g with a lagged spring
-    /// Free look: mouse drag / Q-E, wheel zoom, R resets.
+    /// Free look: mouse drag, wheel zoom (Q / E are the indicators), R resets.
     /// </summary>
     public class CameraRig : MonoBehaviour
     {

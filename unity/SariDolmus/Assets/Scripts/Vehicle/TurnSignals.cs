@@ -3,7 +3,7 @@ using UnityEngine;
 namespace SariDolmus
 {
     /// <summary>
-    /// Indicators (sinyal): Z left, X right, F hazard (dörtlü).
+    /// Indicators (sinyal): Q left, E right, F hazard (dörtlü).
     /// - Amber lamps light on the body (front, side repeater, rear) over the model's lenses, bright enough for bloom;
     ///   at night a small light per side spills onto the road.
     /// - Relay tick on, tock off (synthesised), from the dashboard.
@@ -44,11 +44,12 @@ namespace SariDolmus
             {
                 float u = i == 0 ? -1 : 1;   // Unity +x = right (Blender JS x is the left: Unity x = -JS x)
                 float y0 = -BusModel.BodyPivotY;
+                var sp = b.Spec; var m = new Vector3(u, 1, 1);
                 lamps[i] = new[]
                 {
-                    Lamp(body, mat, new Vector3(u * .68f, .88f + y0, 3.131f), new Vector3(.31f, .075f, .006f)),     // front, under the headlamp
-                    Lamp(body, mat, new Vector3(u * 1.028f, .92f + y0, 2.88f), new Vector3(.006f, .055f, .125f)),   // side repeater
-                    Lamp(body, mat, new Vector3(u * .87f, 1.0f + y0, -3.603f), new Vector3(.135f, .185f, .006f)),  // rear cluster
+                    Lamp(body, mat, Vector3.Scale(sp.IndFront, m) + Vector3.up * y0, sp.IndFrontSize),   // front, under the headlamp
+                    Lamp(body, mat, Vector3.Scale(sp.IndSide, m) + Vector3.up * y0, sp.IndSideSize),     // side repeater
+                    Lamp(body, mat, Vector3.Scale(sp.IndRear, m) + Vector3.up * y0, sp.IndRearSize),     // rear cluster
                 };
                 var lg = new GameObject(i == 0 ? "IndicatorLightL" : "IndicatorLightR");
                 lg.transform.SetParent(body != null ? body : transform, false);

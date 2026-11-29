@@ -121,6 +121,7 @@ namespace SariDolmus
                     start = i;
                 }
             }
+            if (m.buildings != null) net.FitToBuildings(m.buildings);   // before the junction radii (they use the widths)
             foreach (var n in net.Nodes)
             {
                 if (n.edges.Count < 3) { n.radius = 0; continue; }
@@ -128,6 +129,84 @@ namespace SariDolmus
                 n.radius = w / 2 + 2.5f;
             }
             return net;
+        }
+
+        // ---------- roads vs buildings (2026-11-29: "yolun ortasında bina var") ----------
+        /// <summary>Side streets whose parking strips ran into buildings (tests).</summary>
+        public int ParkingDropped;
+
+        /// <summary>Half width of the traffic lanes alone (no parking strips).</summary>
+        public static float LanesHalf(Edge e) => (e.lanesF + e.lanesB) * LaneW / 2 + .3f;
+
+        static void Bounds(Vector2[] poly, out Vector2 mn, out Vector2 mx)
+        {
+            mn = poly[0]; mx = poly[0];
+            foreach (var q in poly) { mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q); }
+        }
+
+        static void Bounds(Edge e, float pad, out Vector2 mn, out Vector2 mx)
+        {
+            Bounds(e.pts, out mn, out mx);
+            mn -= Vector2.one * pad; mx += Vector2.one * pad;
+        }
+
+        /// <summary>
+        /// The generic widths (2.2 m parking strip each side of two-way side streets) are wider than many real
+        /// Huzurevleri streets: where a strip runs into a building, that street gets no parking strip (narrower road,
+        /// no cars parked inside walls).
+        /// </summary>
+        void FitToBuildings(MapPoly[] buildings)
+        {
+            var polys = new List<(Vector2[] p, Vector2 mn, Vector2 mx)>();
+            foreach (var b in buildings)
+            {
+                if (b.pts == null || b.pts.Length < 6) continue;
+                var p = MapData.Poly(b.pts); Bounds(p, out var mn, out var mx); polys.Add((p, mn, mx));
+            }
+            foreach (var e in Edges)
+            {
+                if (e.parking <= 0) continue;
+                Bounds(e, e.width, out var emn, out var emx);
+                float inner = LanesHalf(e) + .4f, outer = e.width / 2 - .2f;
+                bool hit = false;
+                for (float s = 0; s <= e.len && !hit; s += 2f)
+                {
+                    var c = PointAt(e, s, out var t); var r = Right(t);
+                    for (int side = -1; side <= 1 && !hit; side += 2)
+                        for (float off = inner; off <= outer + .01f && !hit; off += .9f)
+                        {
+                            var q = c + r * side * off;
+                            foreach (var (p, mn, mx) in polys)
+                                if (q.x >= mn.x && q.x <= mx.x && q.y >= mn.y && q.y <= mx.y && mx.x >= emn.x && mn.x <= emx.x && Inside(p, q)) { hit = true; break; }
+                        }
+                }
+                if (hit) { e.parking = 0; e.width -= 2 * ParkW; ParkingDropped++; }
+            }
+        }
+
+        /// <summary>
+        /// True when a building footprint reaches more than `margin` metres into some road's traffic lanes (OSM puts
+        /// e.g. a metro station box right across Alparslan Türkeş Bulvarı): such buildings are left out, the road wins.
+        /// </summary>
+        public bool BlocksLanes(Vector2[] poly, float margin = 1f)
+        {
+            Bounds(poly, out var mn, out var mx);
+            foreach (var e in Edges)
+            {
+                Bounds(e, e.width, out var emn, out var emx);
+                if (mx.x < emn.x || mn.x > emx.x || mx.y < emn.y || mn.y > emx.y) continue;
+                float hl = Mathf.Max(0, LanesHalf(e) - margin);
+                for (float s = 0; s <= e.len; s += 1f)
+                {
+                    var c = PointAt(e, s, out var t); var r = Right(t);
+                    for (float off = -hl; off <= hl + .01f; off += Mathf.Max(.5f, hl / 3f))
+                    {
+                        var q = c + r * off;
+                        if (q.x >= mn.x && q.x <= mx.x && q.y >= mn.y && q.y <= mx.y && Inside(poly, q)) return true;
+                    }
+                }
+            }
+            return false;
         }
 
         /// <summary>Point and unit tangent (a→b) at distance s along the edge.</summary>
@@ -161,6 +240,85 @@ namespace SariDolmus
                     }
                 }
             return best;
+        }
+
+        // ---------- navigation (Hud / MapRoute) ----------
+        float[] navDist; int[] navEdge; bool[] navDone;
+        readonly List<int> navChain = new List<int>();
+        const float UTurnCost = 120f;   // turning round in the street: only when it is really shorter
+
+        /// <summary>
+        /// Shortest drivable route from `from` (driving along `fwd`) to `to`, as a polyline on the road centrelines.
+        /// Dijkstra over the junction graph (≈ 250 nodes); one-way edges only a→b; starting against the current
+        /// heading costs a U-turn penalty. Returns false when either point has no road.
+        /// </summary>
+        public bool Route(Vector2 from, Vector2 fwd, Vector2 to, List<Vector2> pts, out float length)
+        {
+            pts.Clear(); length = 0;
+            var e0 = Nearest(from, out float s0, out _); var e1 = Nearest(to, out float s1, out _);
+            if (e0 == null || e1 == null) return false;
+            PointAt(e0, s0, out var t0);
+            bool alongAB = Vector2.Dot(t0, fwd) >= 0;
+            float best = float.MaxValue;
+            if (e0 == e1 && (alongAB ? s1 >= s0 : s1 <= s0) && (!e0.oneway || s1 >= s0))
+            {   // the stop is ahead on this very street
+                best = Mathf.Abs(s1 - s0);
+                AppendAlong(e0, s0, s1, pts);
+                length = best; return true;
+            }
+            int n = Nodes.Count;
+            if (navDist == null || navDist.Length != n) { navDist = new float[n]; navEdge = new int[n]; navDone = new bool[n]; }
+            for (int i = 0; i < n; i++) { navDist[i] = float.MaxValue; navEdge[i] = -1; navDone[i] = false; }
+            // leave the current street towards b (a→b, always allowed) or towards a (only two-way)
+            navDist[e0.b] = e0.len - s0 + (alongAB ? 0 : UTurnCost);
+            if (!e0.oneway) navDist[e0.a] = Mathf.Min(navDist[e0.a], s0 + (alongAB ? UTurnCost : 0));
+            for (int it = 0; it < n; it++)
+            {
+                int u = -1; float du = float.MaxValue;
+                for (int i = 0; i < n; i++) if (!navDone[i] && navDist[i] < du) { du = navDist[i]; u = i; }
+                if (u < 0) break;
+                navDone[u] = true;
+                foreach (int ei in Nodes[u].edges)
+                {
+                    var e = Edges[ei];
+                    if (e.oneway && e.a != u) continue;
+                    int v = e.Other(u);
+                    float dv = du + e.len;
+                    if (dv < navDist[v]) { navDist[v] = dv; navEdge[v] = ei; }
+                }
+            }
+            // reach the stop's street from a (driving a→b) or from b (two-way only)
+            float viaA = navDist[e1.a] < float.MaxValue ? navDist[e1.a] + s1 : float.MaxValue;
+            float viaB = !e1.oneway && navDist[e1.b] < float.MaxValue ? navDist[e1.b] + e1.len - s1 : float.MaxValue;
+            int end = viaA <= viaB ? e1.a : e1.b;
+            best = Mathf.Min(viaA, viaB);
+            if (best == float.MaxValue) return false;
+            // walk back to the first node
+            var chain = navChain; chain.Clear();   // edges, last to first
+            int node = end;
+            while (navEdge[node] >= 0) { chain.Add(navEdge[node]); node = Edges[navEdge[node]].Other(node); }
+            // node is now the node we left the start street through
+            AppendAlong(e0, s0, node == e0.b ? e0.len : 0, pts);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                var e = Edges[chain[i]];
+                bool ab = e.a == node;
+                AppendAlong(e, ab ? 0 : e.len, ab ? e.len : 0, pts);
+                node = e.Other(node);
+            }
+            AppendAlong(e1, end == e1.a ? 0 : e1.len, s1, pts);
+            length = best;
+            return true;
+        }
+
+        /// <summary>Polyline of edge e from distance sa to sb (either order), appended to pts without repeating the joint.</summary>
+        static void AppendAlong(Edge e, float sa, float sb, List<Vector2> pts)
+        {
+            void Add(Vector2 p) { if (pts.Count == 0 || (pts[pts.Count - 1] - p).sqrMagnitude > .01f) pts.Add(p); }
+            Add(PointAt(e, sa, out _));
+            if (sb >= sa) { for (int k = 1; k < e.pts.Length - 1; k++) if (e.cum[k] > sa && e.cum[k] < sb) Add(e.pts[k]); }
+            else { for (int k = e.pts.Length - 2; k >= 1; k--) if (e.cum[k] < sa && e.cum[k] > sb) Add(e.pts[k]); }
+            Add(PointAt(e, sb, out _));
         }
 
         /// <summary>Point-in-polygon (even-odd).</summary>

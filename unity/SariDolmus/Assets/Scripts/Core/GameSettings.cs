@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.5.1";
+        public const string Current = "0.6.0";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }
@@ -34,6 +34,9 @@ namespace SariDolmus
         public static int Map { get => Mathf.Clamp(Get("Map", 0), 0, 1); set => Set("Map", value); }
         public static string MapScene => Map == 0 ? Game.OsmScene : "SampleScene";
         public static readonly string[] MapNames = { "Adana · Huzurevleri (gerçek harita)", "Hayali şehir" };
+        /// <summary>Vehicle: 0 Karsan J10 (diesel dolmuş), 1 Karsan e-JEST (electric). Bought and chosen in the shop
+        /// (Shop owns the ownership flags); read at scene start (VehicleSpec.Current). Tests: -sdVehicle EJest.</summary>
+        public static int Vehicle { get => Mathf.Clamp(Get("Vehicle", 0), 0, VehicleSpec.All.Length - 1); set => Set("Vehicle", value); }
         /// <summary>Tests open their scene themselves (BatchTools.PlaySnapshots -sdMap); never switch it.</summary>
         public static bool IsTest => Test;
 
@@ -63,7 +66,15 @@ namespace SariDolmus
         // tests: everything manual and fixed, so screenshots stay deterministic
         static int TestValue(string k, int def) => k == "AutoTime" || k == "AutoWeather" || k == "CheckUpdates" ? 0 : k == "Season" ? (int)SeasonMode.Summer
                                                    : k == "Quality" ? 2   // tests stay on fixed "Orta" (comparable telemetry)
+                                                   : k == "Vehicle" ? (TestArg("-sdVehicle") == "EJest" ? 1 : 0)
                                                    : k == "Online" ? (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdOnline") >= 0 ? 1 : 0) : def;
+
+        static string TestArg(string name)
+        {
+            var a = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(a, name);
+            return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
+        }
 
         public static readonly string[] SeasonNames = { "Rastgele (otomatik)", "İlkbahar", "Yaz", "Sonbahar", "Kış" };
         public static readonly string[] SpeedNames = { "Yavaş (7 dk)", "Normal (3 dk)", "Hızlı (75 sn)" };

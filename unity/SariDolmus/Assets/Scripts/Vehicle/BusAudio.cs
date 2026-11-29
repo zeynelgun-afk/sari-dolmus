@@ -34,8 +34,9 @@ namespace SariDolmus
         {
             bus = b;
             instance = this; StreetSounds = 0;
-            engOn = Src(EngineClip(true), true, 0f, .7f);
-            engOff = Src(EngineClip(false), true, 0f, .7f);
+            electric = b.Spec.Electric;
+            engOn = Src(electric ? MotorClip(true) : EngineClip(true), true, 0f, .7f);
+            engOff = Src(electric ? MotorClip(false) : EngineClip(false), true, 0f, .7f);
             turbo = Src(ToneClip(1, 0f), true, 0f, .6f);
             roll = Src(NoiseClip(3, .08f, 0f), true, 0f, .5f);
             wind = Src(NoiseClip(4, .35f, 0f), true, 0f, .2f);
@@ -153,14 +154,24 @@ namespace SariDolmus
         public void Tick(bool cameraInside, float doorT, int aboard)
         {
             float dt = Time.deltaTime;
-            float pitch = Mathf.Clamp(bus.Rpm / RefRpm, .5f, 3.6f);
             float load = Mathf.Clamp01(bus.EngineLoad);
             float master = cameraInside ? 1.15f : 1f;
-            engOn.pitch = engOff.pitch = pitch;
-            engOn.volume = Mathf.Lerp(engOn.volume, (.12f + .38f * load) * master, dt * 10);
-            engOff.volume = Mathf.Lerp(engOff.volume, (.30f - .22f * load) * master, dt * 10);
-            turbo.pitch = Mathf.Clamp(bus.Rpm / 2500f, .3f, 1.8f);
-            turbo.volume = Mathf.Lerp(turbo.volume, load * Mathf.InverseLerp(1500, 3500, bus.Rpm) * .05f, dt * 4);
+            if (electric)
+            {   // e-JEST: silent at a standstill; the motor/gear whine rises with speed, louder under power
+                float moving = Mathf.Clamp01(Mathf.Abs(bus.V) / 2f);
+                engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm / MotorRefRpm, .12f, 3f);
+                engOn.volume = Mathf.Lerp(engOn.volume, (.05f + .2f * load) * moving * master, dt * 10);
+                engOff.volume = Mathf.Lerp(engOff.volume, .06f * moving * master, dt * 10);
+                turbo.volume = 0;
+            }
+            else
+            {
+                engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm / RefRpm, .5f, 3.6f);
+                engOn.volume = Mathf.Lerp(engOn.volume, (.12f + .38f * load) * master, dt * 10);
+                engOff.volume = Mathf.Lerp(engOff.volume, (.30f - .22f * load) * master, dt * 10);
+                turbo.pitch = Mathf.Clamp(bus.Rpm / 2500f, .3f, 1.8f);
+                turbo.volume = Mathf.Lerp(turbo.volume, load * Mathf.InverseLerp(1500, 3500, bus.Rpm) * .05f, dt * 4);
+            }
 
             float sp = Mathf.Abs(bus.V);
             roll.volume = Mathf.Lerp(roll.volume, Mathf.Clamp01(sp / 25f) * .25f, dt * 6);
@@ -227,6 +238,29 @@ namespace SariDolmus
                 d[i] = v * .45f;
             }
             return Make(onLoad ? "EngineOn" : "EngineOff", d);
+        }
+
+        bool electric;
+        const float MotorRefRpm = 3000f;   // rpm the electric motor loops were synthesized at
+
+        /// <summary>
+        /// Electric drive at MotorRefRpm: the motor's electrical whine (4 pole pairs → 200 Hz and harmonics), the
+        /// reduction gear mesh (~1150 Hz) and a little inverter hiss. ON-load is brighter. Integer Hz → seamless 1 s loop.
+        /// </summary>
+        static AudioClip MotorClip(bool onLoad)
+        {
+            int n = Rate; var d = new float[n];
+            var rnd = new System.Random(onLoad ? 13 : 14);
+            float hp = 0;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / Rate, w = 2 * Mathf.PI * t;
+                float v = .35f * Mathf.Sin(w * 200) + .18f * Mathf.Sin(w * 400 + 1) + .08f * Mathf.Sin(w * 800 + 2)
+                        + (onLoad ? .22f : .08f) * Mathf.Sin(w * 1150) + (onLoad ? .07f : .02f) * Mathf.Sin(w * 2300 + .5f);
+                float nz = (float)rnd.NextDouble() - .5f; hp = nz - hp * .6f;   // thin high hiss
+                d[i] = (v + hp * (onLoad ? .05f : .03f)) * .4f;
+            }
+            return Make(onLoad ? "MotorOn" : "MotorOff", d);
         }
 
         static AudioClip ToneClip(int seed, float _)

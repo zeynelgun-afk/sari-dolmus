@@ -88,17 +88,22 @@ namespace SariDolmus.EditorTools
             int k = 0;
             void Save(Material m) { AssetDatabase.CreateAsset(m, $"{Keep}/Keep{k++:00}.mat"); }
 
-            foreach (bool emission in new[] { false, true })
-                foreach (bool normal in new[] { false, true })
-                    foreach (bool transparent in new[] { false, true })
-                    {
-                        var m = new Material(lit);
-                        if (emission) m.EnableKeyword("_EMISSION");
-                        if (normal) m.EnableKeyword("_NORMALMAP");
-                        if (transparent) MatLib.MakeTransparent(m, .5f);
-                        Save(m);
-                    }
-            var cut = new Material(lit); cut.SetFloat("_AlphaClip", 1); cut.EnableKeyword("_ALPHATEST_ON"); cut.SetFloat("_Cull", 0); Save(cut);
+            // MatLib.Make turns GPU instancing on, so every set is kept with and without INSTANCING_ON: without the
+            // instanced transparent variant the player fell back to the opaque one (alpha forced to 1) and the
+            // windscreen's rain layer, puddles and stop glass drew solid black (Linux build, 2026-11-29)
+            foreach (bool instanced in new[] { false, true })
+                foreach (bool emission in new[] { false, true })
+                    foreach (bool normal in new[] { false, true })
+                        foreach (bool transparent in new[] { false, true })
+                        {
+                            var m = new Material(lit) { enableInstancing = instanced };
+                            if (emission) m.EnableKeyword("_EMISSION");
+                            if (normal) m.EnableKeyword("_NORMALMAP");
+                            if (transparent) MatLib.MakeTransparent(m, .5f);
+                            Save(m);
+                        }
+            foreach (bool instanced in new[] { false, true })
+            { var cut = new Material(lit) { enableInstancing = instanced }; cut.SetFloat("_AlphaClip", 1); cut.EnableKeyword("_ALPHATEST_ON"); cut.SetFloat("_Cull", 0); Save(cut); }
             if (particles != null)
             {
                 // same setup as Fx.Smoke (smoke, rain, snow, leaves)
@@ -110,6 +115,12 @@ namespace SariDolmus.EditorTools
             var sky = Shader.Find("Skybox/Panoramic");
             if (sky != null) Save(new Material(sky));
             AssetDatabase.SaveAssets();
+            // what the build will really see after URP's material validation (the keyword sets must match runtime)
+            for (int i = 0; i < k; i++)
+            {
+                var m = AssetDatabase.LoadAssetAtPath<Material>($"{Keep}/Keep{i:00}.mat");
+                if (m != null) Debug.Log($"[SariDolmus] keep {i:00}: {m.shader.name} inst={m.enableInstancing} kw=[{string.Join(",", m.shaderKeywords)}]");
+            }
             Debug.Log($"[SariDolmus] shader keep materials: {k}");
         }
 

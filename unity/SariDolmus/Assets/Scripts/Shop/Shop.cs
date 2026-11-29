@@ -78,6 +78,9 @@ namespace SariDolmus
             new Cosmetic { name = "Korna", opts = new[] { new Option("Klasik", 0), new Option("Havalı korna", 600), new Option("Melodili", 700), new Option("Tiz bip", 200) } },
         };
 
+        /// <summary>Vehicles (VehicleSpec.All order): the J10 comes with the game, the electric e-JEST is the big goal.</summary>
+        public static readonly int[] VehiclePrice = { 0, 12000 };
+
         // ---------- save ----------
         [Serializable]
         class SaveData
@@ -87,6 +90,7 @@ namespace SariDolmus
             public int[] perf = new int[Perfs.Length];
             public int[] pick = new int[Looks.Length];
             public int[] owned = new int[Looks.Length];   // bit mask per cosmetic; bit 0 (the default) is always owned
+            public int vehicles = 1;                      // bit mask of owned vehicles; bit 0 (J10) always
         }
 
         /// <summary>
@@ -101,6 +105,8 @@ namespace SariDolmus
         string path;
 
         public int Money => game.mission.Money;
+        /// <summary>Vehicles: the saved choice must be owned (a deleted / older save falls back to the J10 next start).</summary>
+        void CheckVehicle() { if (!OwnsVehicle(GameSettings.Vehicle)) GameSettings.Vehicle = 0; }
         public int Level(int p) => data.perf[p];
         public bool Owns(int c, int o) => o == 0 || (data.owned[c] & (1 << o)) != 0;
         public int Picked(int c) => data.pick[c];
@@ -114,6 +120,7 @@ namespace SariDolmus
             path = Path.Combine(Application.persistentDataPath, "garaj.json");
             Load();
             game.mission.Money = data.money;
+            CheckVehicle();
             ApplyPerformance();
             for (int c = 0; c < Looks.Length; c++) { shown[c] = data.pick[c]; ApplyLook(c, shown[c]); }
         }
@@ -130,6 +137,7 @@ namespace SariDolmus
                     if (d != null)
                     {
                         data.money = d.money;
+                        data.vehicles = d.vehicles | 1;
                         for (int i = 0; i < Perfs.Length && d.perf != null && i < d.perf.Length; i++) data.perf[i] = Mathf.Clamp(d.perf[i], 0, MaxLevel);
                         for (int i = 0; i < Looks.Length && d.owned != null && i < d.owned.Length; i++) data.owned[i] = d.owned[i];
                         for (int i = 0; i < Looks.Length && d.pick != null && i < d.pick.Length; i++)
@@ -163,6 +171,25 @@ namespace SariDolmus
         }
 
         void OnApplicationQuit() { if (game != null) Save(); }
+
+        // ---------- vehicles ----------
+        public bool OwnsVehicle(int v) => v == 0 || (data.vehicles & (1 << v)) != 0;
+        public int CurrentVehicle => game.bus.Spec.Id;
+
+        /// <summary>Owned → drive it (the scene is rebuilt around it); not owned → buy it if the till allows, then drive it.</summary>
+        public bool ChooseVehicle(int v)
+        {
+            if (v == CurrentVehicle) return true;
+            if (!OwnsVehicle(v))
+            {
+                if (Money < VehiclePrice[v]) return false;
+                game.mission.Money -= VehiclePrice[v];
+                data.vehicles |= 1 << v;
+            }
+            Save();
+            game.SwitchVehicle(v);
+            return true;
+        }
 
         // ---------- buying ----------
         public bool BuyLevel(int p)
@@ -222,7 +249,7 @@ namespace SariDolmus
             var m = game.bus.model; var opt = Looks[c].opts[o];
             switch (c)
             {
-                case Paint: m.SetPaint(opt.color); break;
+                case Paint: m.SetPaint(o == 0 ? m.Spec.FactoryPaint : opt.color); break;   // factory: J10 white, e-JEST blue
                 case DashMat: m.SetVelvet(opt.color); break;
                 case Rims: m.SetRims(opt.color, opt.smooth, opt.metal); break;
                 case Fringe: m.SetFringe(o == 1); break;

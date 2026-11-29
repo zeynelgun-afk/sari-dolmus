@@ -27,7 +27,14 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Model düz burunlu (J9/J10): ön tampon z ≈ 3,3, ön cam z ≈ 2,9, kokpit eski yerinden 0,45 m önde. Çarpışma kutusu, yaya çarpma sınırı (`Game`), kapıdan dolaşma noktası (`Mission.Around`), güzergâh tabelası ve saçak konumu (`BusModel`) buna göre.
   - Y tuşu `ArcadeAssist`'i açar (daha fazla tutuş ve ESC). Dışa açık alanlar eski API ile aynı (X, Z, H, V, Steer, Slide…).
   - Görseldeki tekerlek yarıçapı 0,42 m; gerçek 245/65 R17 0,375 m. Fizik görsel tekerleği takip ediyor.
-- **Dünya:** zemin + `City.Rects` başına duvar kutusu (`Game.BuildColliders`). Trafik arabaları kinematik Rigidbody; `TrafficCarRef` çarpışmada `stun` uygular.
+- **Araçlar** (`Vehicle/VehicleSpec.cs`, 2026-11-29): J10 (dizel dolmuş) ve Karsan e-JEST (elektrikli, Zeynel'in katalog PDF'inden: 5,845 × 2,055 × 2,85 m, aks arası 3,75, 135 kW / 290 Nm, tek oran, 70 km/s, 215/75 R16C, ~3,65 t tahmini boş ağırlık). Araca bağlı her şey burada: model adı, fizik (tork eğrisi, oranlar, kütle, yay), çarpışma ve yaya kutusu, kapı z'si ve kayma payı, ön cam çizgisi ve silecekler, sinyal lambaları, farlar, tabela/saçak/arka cam yazısı, gösterge ölçekleri, fabrika boyası. `BusController`, `BusModel`, `Windscreen`, `TurnSignals`, `Atmosphere` (farlar), `Mission` (kapı noktası), `Game` (yaya çarpması), `Online` bunu okur.
+  - Seçim: `GameSettings.Vehicle` (PlayerPrefs `sd.Vehicle`), `Game.Awake`'te `VehicleSpec.Current` olur. Sahiplik `garaj.json` `vehicles` bit maskesinde; sahip olunmayan seçim bir sonraki açılışta J10'a döner (`Shop.CheckVehicle`). e-JEST 12.000 TL.
+  - Mağazada üçüncü sekme (minibüs simgesi): her araç kendi oyun modelinin küçültülmüş, dönen maketi; altında fiyat paraları, kullanılanın altında halka. Tıklayınca satın alır/seçer ve sahne yeniden yüklenir (`Game.SwitchVehicle`, `StartOnLoad` başlangıç ekranını atlar).
+  - Elektrikli ses (`BusAudio.MotorClip`): dururken sessiz, hızla yükselen motor/dişli vınlaması; turbo yok.
+  - Online: konum mesajına `k` (araç) eklendi; eski istemciler göndermez (0 = J10). Araç değiştiren şoförün modeli yeniden kurulur.
+  - Test: `-sdVehicle EJest`. AutoShot `vehicle:` satırı, `16c_shop_vehicles` görüntüsü.
+  - Durma tutuşu (`BusController`): gazsızken 0,5 m/s altında araç tutulur; yoksa yerleşme sekmesi aracı sürünür hâlde bırakıyordu (e-JEST ~0,2 m/s, J10 biraz geri).
+- **Dünya:** zemin + `City.Rects` başına duvar kutusu (`Game.BuildColliders`). Ağaç gövdeleri ve lamba/ışık direkleri statik kapsül (`Game.BuildObstacleColliders`, 2026-11-29; önce dolmuş içlerinden geçiyordu): `CityBuilder.TreeCanopies` ve yerde duran dikey `CamObstacles` parçalarından kurulur, iki haritada da. AutoShot `tree trunk:` satırı. Trafik arabaları kinematik Rigidbody; `TrafficCarRef` çarpışmada `stun` uygular.
 - **Kamera** (`CameraRig`):
   - yay-amortisörlü takip, hıza göre ileri bakma ve görüş açısı
   - çarpışmada Perlin sarsıntısı
@@ -74,6 +81,15 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Sistemlerin OSM kolları: `Traffic.Osm.cs`, `Pedestrians.Osm.cs`, `Mission.OsmStops`, kamera duvar sphere-cast'i (katman 9).
   - `StreetFurniture` ve `RoadDetails` sadece hayali şehirde.
   - Test: `tools/unity-test.ps1 shots <dir> -Extra '-sdMap','Huzurevleri'`. AutoShot `OsmShots` dizisini çalıştırır (`osm_*` görüntüleri, trafik/yaya satırları).
+  - Bina renkleri (`OsmCity.Walls`): bej/taş tonlarına ek pastel boyalar (somon, şeftali, sarı, nane, açık mavi, kiremit, lila…). Haritada renk etiketi yok; seçim `Hash`. Bake'li APV ışığı eski renklerle; dolaylı ışık rengi çok az farklı, istenirse `OsmBake` yeniden.
+  - **GPS** (`UI/MapRoute.cs`, `RoadNet.Route`): dolmuştan hedef durağa en kısa sürülebilir rota (Dijkstra, tek yönlü yollar yalnız a→b, ters yönde başlamak 120 m U dönüşü cezası), yarım saniyede bir. Yeşil/turuncu şerit + durak pimi katman 31'de, 120 m yükseklikte; ana kamera bu katmanı görmez, yalnız harita kamerası çizer. Şerit genişliği harita yakınlaşmasıyla ölçeklenir. HUD oku ve dolmuşun üstündeki 3D ok rotada ~25 m ilerideki noktaya bakar (önce kuş uçuşu hedefe bakıyordu: bina bloklarının içini gösteriyordu); mesafe rota uzunluğu. AutoShot `nav:` satırı, `osm_17_minimap` / `osm_18_bigmap` (harita RT'leri PNG olarak).
+  - Harita kamerası sissiz çizer (`Hud.MapFogOff`, `beginCameraRendering`); sis haritayı soluk griye çeviriyordu. Küçük harita 512², büyük harita (M) 1024² RT.
+  - Haritadaki dolmuş işareti kodla çizilmiş üstten dolmuş simgesi (`Hud.MakeBusIcon`); büyük haritada da konum ve yön gösterir (önce büyük haritada işaret yoktu).
+  - Yeşil alanlar (park/çim poligonları) asfaltın altında, y 0,006–0,0105 (yol 0,02): OSM'de çim yol eksenine kadar uzanıyor, eskiden 0,04'te çizildiği için yolu örtüyordu.
+  - Yol ve bina çakışması (`RoadNet.FitToBuildings`, `BlocksLanes`): park şeridi bir binaya giren ara sokakta park şeridi kaldırılır (19 sokak, yol gerçek genişliğine iner); trafik şeridine 1 m'den fazla giren yapı konmaz (3 yapı: Alparslan Türkeş Bulvarı'nın ortasındaki OSM "train_station" kutusu ve site içi isimsiz yoldaki iki küçük bina). Kalan bazı binalar şeridin kenarına 1 m'den az taşıyor. AutoShot `osm roads vs buildings:` satırı.
+  - Lambalar başka bir yolun asfaltına ya da kavşak dolgusuna düşerse konmaz (`OsmCity.OnCarriageway`); bir direk yolun ortasındaydı (direklerin artık çarpışma kutusu var).
+  - Yolcu ve iniş durağı yakından seçilir (`Mission.PickNear`): yolcu dolmuşa 100–300 m, iniş durağı binişe 150–380 m kuş uçuşu (rota bunun ~1,3–1,8 katı). Önce bütün haritadan seçiliyordu, yolculuklar sıkıcı uzunluktaydı.
+  - Zemin kat penceresi taş bandın önünde: taş bandın yüzü +0,06 m; cam eskiden tam o düzlemdeydi ve titriyordu (z-fighting, 2026-11-29). Çerçeve 0,06–0,10, cam 0,106. Cepheye yeni parça eklerken önündeki/arkasındaki yüzeyle aynı mesafeye koyma.
   - Ağaçların kamera bölgesi dar (1,6 m): bulvar ortasındaki ağaçlar şeride yakın, geniş bölge kamerayı dolmuşun tavanına çekiyordu.
 - **Cephe hayatı** (`World/FacadeLife.cs`, çalışma anında, bake'e girmez):
   - `CityBuilder` dükkân tabelalarının ve balkonların yerini `ShopSigns` / `Balconies` listelerine yazar; `Rng`'ye dokunmaz.
@@ -82,7 +98,7 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Maliyet: ~1 ms/kare ve ~45 MB GPU. Yuvarlak parçalarda `Person.LowSphere` kullan; Unity küresi (515 köşe) ilk sürümde +2 ms ve +200 MB getirmişti.
   - AutoShot `facades` satırı, `25_facades*` görüntüleri.
 - **Sinyaller** (`Vehicle/TurnSignals.cs`, 2026-11-28):
-  - Tuşlar: Z sol, X sağ, F dörtlü. Dakikada ~83 yanıp sönme.
+  - Tuşlar: Q sol, E sağ, F dörtlü (2026-11-29'a kadar Z/X idi; Q/E o zamana kadar kamerayı döndürüyordu, serbest bakış artık yalnız fareyle). Dakikada ~83 yanıp sönme.
   - Lambalar: modelin amber camlarının üstüne Unity'de ince parlak kutular kurulur (ön, yan tekrarlayıcı, arka). Modeldeki `Amber` malzemesi bütün amber parçalarda ortak olduğu için yan yan yakılamıyor. Konumlar `make_dolmus.py`'deki `FrontIndicator` / `Marker` / `Indicator`'dan alındı; onları taşırsan burayı da güncelle.
   - Geceleri yanan tarafta küçük bir nokta ışığı yola vurur.
   - Röle sesi sentezle üretiliyor: yanarken "tik", sönerken "tak".
@@ -91,6 +107,7 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - AutoShot `signals:` / `hazard:` satırları, `26_hazard_night` görüntüsü.
 - **Hayali şehirde ağaç çeşidi:** cadde çınarlarının ~%35'i turunç, park çınarlarının ~%30'u kızılçam (`CityBuilder.BuildTrees`, `Hash(x*4, z*4, 8181)`; `Rng` sırası değişmedi). Bake 2026-11-28'de yenilendi.
 - **Gece gösterge ışığı ve lens kiri:** farlar yanınca gösterge işaretleri, ibreler ve ekranlar parlar, göstergenin üstünde sıcak küçük bir ışık yanar (`BusModel.SetNightGlow`, `Atmosphere` çağırır). Bloom'a kodla üretilmiş lens kiri dokusu eklendi (`Game.LensDirtTexture`); sadece parlak ışıkların çevresinde görünür.
+- **J10 iç mekânı** (2026-11-29, Zeynel'in gerçek J10 kabin fotoğrafından): açık gri torpido, koyu orta konsol, ahşap çerçeveli 10 kırmızı rocker düğme, tek DIN radyo, ahşap karelerde 3 klima düğmesi, yolcu tarafında parlak siyah "J10" şeridi, iki göz ve ahşap torpido kapağı; körüklü vites, bardaklık; direksiyon göbeği ahşap, kollar gri. Ahşap damarı ve gri benekli koltuk kumaşı `BusModel.MakeWood/MakeSeatCloth` ile kodla üretilir (`WoodTrim`, `SeatFabric` malzemeleri). Kadife torpido örtüsü ve ponponlar dolmuş süsü olarak kaldı.
 - **Ön cam** (`Vehicle/Windscreen.cs`):
   - Yağmurda damla, karda kar tanesi birikir; hız arttıkça daha çok düşer.
   - İki tandem silecek, Unity'de kutulardan kurulur ve yağış varken 1,5 s'de bir 95° süpürür. Süpürdükleri dilim temizlenir; yağış bitince cam yavaşça kurur.
@@ -118,6 +135,7 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
   - Katalog, fiyatlar ve kademe etkileri `Shop.cs` başındaki dizilerde. Performans `BusController.TorqueMul/GripAdd/WetLoss/BrakeMul/AntiRollMul/DamperMul` ve `Mission.TipRate` ile uygulanır; görünüm `BusModel.SetPaint/SetVelvet/SetRims/SetFringe/SetBoardStyle/SetSticker`, korna `BusAudio.SetHorn`.
   - Açıkken `Game.ShopOpen` oyunu `Time.timeScale = 0` ile dondurur; kamera yavaşça döner (`CameraRig.FrameShiftDeg` kadrajı sağa kaydırır). Kapanınca önizlenen ama alınmayan kozmetik geri alınır.
   - Ekran yazısız ve 3D (`ShopScreen`): şehrin 500 m altındaki bir sahne, oyun kamerasına URP overlay olarak eklenmiş ayrı kamerayla çiziliyor. Katman 30 (oyun kamerası bu katmanı görmez); simgeler fareyle `Physics.Raycast` (trigger kutular) ile seçilir. Yerleşim viewport oranıyla yapılır, en-boy değişince yenilenir. AutoShot `shop3d` satırı gerçek tıklama yolunu sınar; `16_shop_showroom` ve `16b_shop_looks` görüntüleri.
+- **Menü kartı** (`Hud.Dialog`): yüksekliği metinden hesaplanır (`CalcHeight`); başlangıç kartı 880 geniş. Eski sabit 290 px metin kutusu Linux'ta ad/ayarlar/hile satırlarının altına taşıyordu. Çok küçük pencerede metin kayar. Her kartta "Çıkış" düğmesi (kasa `Shop.OnApplicationQuit` ile kaydedilir).
 - **Hile kodu** (`Hud`): başlangıç ve Esc menüsünde kutu; `123` kasaya 10.000 TL ekler.
   - Kasa ve satın alımlar `persistentDataPath/garaj.json`'a yazılır (kasa artık yeniden başlatmada sıfırlanmıyor). `-sdShots` ile açılan testlerde kayıt okunmaz/yazılmaz (`Shop.Persist`): test kopyası aynı veri klasörünü kullanıyor.
   - AutoShot: `shop buy`, `shop open/closed` satırları, tüm performans kademe 3'te ikinci 0–60 / 60–0 ölçümü ve `16_shop_showroom`, `17_shop_rear`, `18_shop_fringe` görüntüleri.
@@ -169,6 +187,7 @@ Unity 6000.6.9f1, URP 17.6 (Forward+, Render Graph), Input System 1.20 (`activeI
 - Kare başına GC ~1,4 KB. Yeni kodda her karede `new`, LINQ, string birleştirme ve `new GUIStyle` yapma; malzemeye sadece değer değişince yaz.
 
 ## Bilinen tuzaklar (yaşandı)
+- **Derlenmiş oyunda saydam malzeme siyah (2026-11-29):** ön camdaki yağmur katmanı (`Windscreen` Drops) içeriden simsiyah görünüyordu; editörde sorun yoktu. Neden: URP kayıtlı malzemeleri doğrularken "preserve specular" açıksa `_ALPHAPREMULTIPLY_ON` ekliyor, bu yüzden derlemeye yalnız o varyant girdi; çalışma anında `MatLib.MakeTransparent` ile yapılan malzemede bu anahtar yok, oyuncu en yakın (opak) varyanta düşüp alfa'yı 1 yaptı. Çözüm: `MakeTransparent` `_BlendModePreserveSpecular = 0` yapar ve premultiply'ı kapatır; `BuildWindows.MakeShaderKeep` Keep malzemelerini instancing'li ve instancing'siz kaydeder ve doğrulamadan sonraki anahtar kelimeleri log'a yazar (`keep NN:` satırları). Dikkat: doğrulama `_EMISSION` (siyah emisyonda) ve `_NORMALMAP` (doku yoksa) anahtarlarını da siliyor, yani Keep'teki o varyantlar fiilen tutulmuyor; şimdilik başka sahne malzemeleri karşılıyor. Yeni bir çalışma anı anahtar birleşimi eklersen kurulu oyunda dene; editör testi bu hatayı yakalamaz. AutoShot `windscreen from the cab:` satırı (> 70 beklenir).
 - **GPU occlusion culling kapalı kalmalı:** etkileşimli editörde ana kamera için şehrin tamamını gizledi (sadece TextMesh ve harita görünüyordu). Yeniden açmadan önce AutoShot ile dene.
 - AutoShot görüntüyü gerçek oyun kamerasından alır (birkaç kare RT'ye yönlendirir). `WaitForEndOfFrame` batch modunda HİÇ tetiklenmez, kullanma.
 - CityBake: APV'nin sky occlusion ve virtual offset adımları GPU ışın izleme kullanıyor; D3D11'de shader yüklenmiyor, batch D3D12'de GPU zaman aşımına düşüp Unity çöküyor. İkisi kapalı, CPU lightmapper ile bake ~6 dk. `Lightmapping.Bake()` başarısız APV adımını sonsuz döngüde tekrarlayabiliyor; 40 dk bekçi var.

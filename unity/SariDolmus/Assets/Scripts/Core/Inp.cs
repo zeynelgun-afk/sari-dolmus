@@ -23,8 +23,8 @@ namespace SariDolmus
         public static bool Left => Auto.left || K(Key.A) || K(Key.LeftArrow);
         public static bool Right => Auto.right || K(Key.D) || K(Key.RightArrow);
         public static bool Brake => Auto.brake || K(Key.Space);
-        public static bool CamL => K(Key.Q);
-        public static bool CamR => K(Key.E);
+        public static bool CamL => false;   // Q / E are the indicators now; free look is mouse drag
+        public static bool CamR => false;
         public static bool CamModeDown => D(Key.C);
         public static bool HornDown => D(Key.H);
         public static bool ResetCamDown => D(Key.R);
@@ -37,8 +37,8 @@ namespace SariDolmus
         public static bool QualityDown => D(Key.G);
         public static bool ShopDown => D(Key.B);
         public static bool TalkHeld => K(Key.V);
-        public static bool SignalLeftDown => D(Key.Z);
-        public static bool SignalRightDown => D(Key.X);
+        public static bool SignalLeftDown => D(Key.Q);
+        public static bool SignalRightDown => D(Key.E);
         public static bool HazardDown => D(Key.F);
         public static bool MouseHeld => Mouse.current != null && Mouse.current.leftButton.isPressed;
         public static bool ClickDown => Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
@@ -51,8 +51,8 @@ namespace SariDolmus
         public static bool Left => Auto.left || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
         public static bool Right => Auto.right || Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
         public static bool Brake => Auto.brake || Input.GetKey(KeyCode.Space);
-        public static bool CamL => Input.GetKey(KeyCode.Q);
-        public static bool CamR => Input.GetKey(KeyCode.E);
+        public static bool CamL => false;
+        public static bool CamR => false;
         public static bool CamModeDown => Input.GetKeyDown(KeyCode.C);
         public static bool HornDown => Input.GetKeyDown(KeyCode.H);
         public static bool ResetCamDown => Input.GetKeyDown(KeyCode.R);
@@ -65,8 +65,8 @@ namespace SariDolmus
         public static bool QualityDown => Input.GetKeyDown(KeyCode.G);
         public static bool ShopDown => Input.GetKeyDown(KeyCode.B);
         public static bool TalkHeld => Input.GetKey(KeyCode.V);
-        public static bool SignalLeftDown => Input.GetKeyDown(KeyCode.Z);
-        public static bool SignalRightDown => Input.GetKeyDown(KeyCode.X);
+        public static bool SignalLeftDown => Input.GetKeyDown(KeyCode.Q);
+        public static bool SignalRightDown => Input.GetKeyDown(KeyCode.E);
         public static bool HazardDown => Input.GetKeyDown(KeyCode.F);
         public static bool MouseHeld => Input.GetMouseButton(0);
         public static bool ClickDown => Input.GetMouseButtonDown(0);

@@ -75,7 +75,13 @@ M = {
     "ceiling": mat("Headliner", 0xDCDAD2, 0.9),
     "floor": mat("FloorRubber", 0x2E3033, 0.95),
     "black": mat("BlackPlastic", 0x1B1C1F, 0.55),
-    "dash": mat("DashPlastic", 0x2A2C30, 0.6),
+    "dash": mat("DashPlastic", 0xA9ACAF, 0.7),          # J10: light-grey dash
+    "dashdark": mat("DashDark", 0x26282C, 0.6),         # centre stack, console, engine cover
+    "woodtrim": mat("WoodTrim", 0x6B2A14, 0.25, coat=1.0),   # burl walnut trim (Unity adds the grain)
+    "rocker": mat("RockerSwitch", 0xC8361E, 0.3),
+    "badge": mat("BadgeRed", 0xD8251B, 0.3),
+    "spoke": mat("WheelSpoke", 0x8E9195, 0.35, 0.3),
+    "boot": mat("LeatherBoot", 0x151517, 0.55),
     "glass": mat("Glass", 0x1A2228, 0.04, 0.2, alpha=0.32),
     "chrome": mat("Chrome", 0xE4E8EE, 0.12, 1.0),
     "tail": mat("TailLight", 0x8A0B08, 0.12, emit=0xFF1A10, emit_strength=0.3),
@@ -86,7 +92,7 @@ M = {
     "tyre": mat("Tyre", 0x161617, 0.92),
     "rim": mat("Rim", 0x9AA0A8, 0.3, 0.85),
     "plate": mat("Plate", 0xF4F4F4, 0.5),
-    "seat": mat("SeatFabric", 0x27354A, 0.95),
+    "seat": mat("SeatFabric", 0x6E7176, 0.95),          # grey with a speckle pattern (Unity texture)
     "seat2": mat("SeatTrim", 0x1C1E22, 0.8),
     "steel": mat("SeatFrame", 0x8A9098, 0.35, 0.8),
     "gauge": mat("Gauges", 0x0E0F11, 0.2, emit=0xF2E7C9, emit_strength=0.25),
@@ -146,6 +152,14 @@ def obox(name, c, size, material, ax=(1, 0, 0), ay=(0, 1, 0), bevel=0.0):
     for f in idx:
         bm.faces.new([vs[i] for i in f])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # box-projected UVs, 4 tiles per metre: Unity lays procedural seat fabric and wood grain on them (BusModel)
+    uv = bm.loops.layers.uv.new("UVMap")
+    for f in bm.faces:
+        n = f.normal; a = (abs(n.x), abs(n.y), abs(n.z)); k = a.index(max(a))
+        for l in f.loops:
+            co = l.vert.co
+            l[uv].uv = ((co.y, co.z) if k == 0 else (co.x, co.z) if k == 1 else (co.x, co.y))
+            l[uv].uv = (l[uv].uv[0] * 4, l[uv].uv[1] * 4)
     bm.to_mesh(me); bm.free()
     o = link(name, me)
     o.data.materials.append(material)
@@ -486,7 +500,7 @@ parts.append(box("RearWall", (1.9, 1.0, 0.02), (0, 1.1, -3.5), M["inner"]))
 _cab_start = len(parts)
 # dashboard fills the space from the driver up to the windshield base (top at y 1.56, rear face at z 1.75)
 parts.append(box("Dash", (1.9, 0.56, 0.87), (0, 1.28, 2.185), M["dash"], bevel=0.04))
-parts.append(box("DashPad", (1.9, 0.03, 0.8), (0, 1.575, 2.15), M["black"], bevel=0.01))
+parts.append(box("DashPad", (1.9, 0.03, 0.8), (0, 1.575, 2.15), M["dash"], bevel=0.01))
 parts.append(box("Toeboard", (1.9, 0.4, 0.05), (0, 0.82, 2.5), M["floor"]))
 movers = []      # separate objects Unity animates (needles, dash fan)
 
@@ -593,77 +607,58 @@ for s in (-1, 1):
         parts.append(box("VentVane", (0.005, hw * 2, 0.012), (vx + (k - 2) * 0.017, 1.42, 1.737), M["dash"]))
     parts.append(box("VentTab", (0.012, 0.016, 0.008), (vx, 1.42, 1.729), M["trim"], bevel=0.002))
 
-# piano-black stack panel with a satin trim surround
-parts.append(box("StackPanel", (0.42, 0.37, 0.006), (0, 1.355, 1.747), M["piano"]))
-frame("StackTrim", 0, 1.355, 1.7435, 0.432, 0.382, 0.006, M["trim"])
+# ---- Karsan J10 centre stack and passenger side (after the player's photo of a real J10 cab, 2026-11-29):
+# light-grey dash, a dark centre stack with a burl-wood framed row of red rocker switches on top, a single-DIN
+# radio, the heater knobs in wood-trimmed squares below; passenger side: gloss-black "J10" strip, two open
+# cubbies and a wood glovebox lid. The console under the stack is dark with a wood surround (gear lever below).
+SZ = 1.747                                              # stack front plane
+parts.append(box("StackPanel", (0.40, 0.37, 0.006), (0, 1.355, SZ), M["dashdark"], bevel=0.004))
 
-# centre vents: two rectangular outlets, horizontal vanes, vertical aim tab, thumbwheel
-for s in (-1, 1):
-    vx = s * 0.1
-    parts.append(box("CentreVent", (0.14, 0.07, 0.012), (vx, 1.49, 1.745), M["black"]))
-    frame("CentreVentRim", vx, 1.49, 1.7375, 0.146, 0.076, 0.005, M["trim"])
-    for k in range(4):
-        parts.append(box("CentreVane", (0.13, 0.005, 0.014), (vx, 1.466 + k * 0.016, 1.742), M["dash"]))
-    parts.append(box("CentreVentTab", (0.01, 0.022, 0.008), (vx, 1.49, 1.734), M["trim"], bevel=0.002))
-    parts.append(tube("CentreVentWheel", (vx + s * 0.082, 1.49, 1.737), (1, 0, 0), 0.009, 0.006, M["rubber"], segs=12))
+# rocker switch row in a wood frame: ten red switches, each with a white symbol bar and an amber pilot dot
+frame("RockerTrim", 0, 1.492, SZ - 0.004, 0.385, 0.062, 0.009, M["woodtrim"], d=0.006)
+parts.append(box("RockerWell", (0.367, 0.044, 0.003), (0, 1.492, SZ - 0.004), M["black"]))
+for k in range(10):
+    rx = 0.1625 - k * 0.036
+    parts.append(obox("Rocker", (rx, 1.492, SZ - 0.008), (0.028, 0.04, 0.008), M["rocker"], ay=(0, 1, 0.12), bevel=0.003))
+    parts.append(box("RockerIcon", (0.01, 0.003, 0.001), (rx, 1.498, SZ - 0.0128), M["label"]))
+    parts.append(box("RockerPilot", (0.004, 0.004, 0.001), (rx, 1.481, SZ - 0.0128), M["amber"]))
 
-# hazard switch between the centre vents: black housing, red button, white triangle
-parts.append(box("HazardHousing", (0.036, 0.036, 0.006), (0, 1.49, 1.742), M["black"], bevel=0.003))
-parts.append(box("Hazard", (0.026, 0.026, 0.008), (0, 1.49, 1.736), M["lampr"], bevel=0.003))
-for k in range(3):                       # equilateral triangle outline, side 0.014
-    a0 = math.radians(90 + 120 * k); a1 = math.radians(90 + 120 * (k + 1))
-    p0 = Vector((math.cos(a0), math.sin(a0), 0)) * 0.008; p1 = Vector((math.cos(a1), math.sin(a1), 0)) * 0.008
-    mid = (p0 + p1) / 2; dr = (p1 - p0).normalized()
-    parts.append(obox("HazardTri", (mid.x, 1.49 + mid.y, 1.7315), ((p1 - p0).length + 0.002, 0.0018, 0.001), M["label"],
-                      ax=tuple(dr), ay=(-dr.y, dr.x, 0)))
+# single-DIN radio in a dark recess (LCD + DisplayText glow in Unity), two small knobs, USB
+parts.append(box("RadioRecess", (0.24, 0.075, 0.004), (0, 1.405, SZ - 0.003), M["black"]))
+RZ = SZ - 0.009
+parts.append(box("Radio", (0.19, 0.052, 0.008), (0, 1.405, RZ + 0.004), M["radio"], bevel=0.002))
+parts.append(box("RadioLCD", (0.085, 0.018, 0.002), (0.0, 1.41, RZ - 0.001), M["lcd"]))
+parts.append(dash_text("RadioStation", "FM1 98.4", 0.0, 1.41, RZ - 0.0025, 0.011, M["dtext"]))
+parts.append(box("RadioSlot", (0.11, 0.003, 0.001), (0, 1.425, RZ - 0.001), M["piano"]))
+dash_knob("RadioVolume", 0.072, 1.402, RZ, 0.011, 0.01, ridges=16)
+dash_knob("RadioTune", -0.072, 1.402, RZ, 0.011, 0.01, ridges=16)
+parts.append(box("RadioUSB", (0.012, 0.005, 0.001), (0.03, 1.39, RZ - 0.0006), M["piano"]))
+for k in range(4):
+    dash_button("RadioPreset", 0.03 - k * 0.022, 1.389, RZ, 0.018, 0.009)
 
-# radio (double-DIN): chassis, trim frame, CD slot, LCD with station text, two knurled knobs, side buttons, 6 presets
-RZ = 1.737                                              # radio front plane
-parts.append(box("Radio", (0.36, 0.12, 0.01), (0, 1.37, RZ + 0.005), M["radio"], bevel=0.002))
-frame("RadioTrim", 0, 1.37, RZ - 0.0015, 0.36, 0.12, 0.005, M["trim"])
-parts.append(box("RadioSlotLip", (0.15, 0.012, 0.0015), (0, 1.412, RZ - 0.0008), M["black"]))
-parts.append(box("RadioSlot", (0.13, 0.0035, 0.001), (0, 1.412, RZ - 0.002), M["piano"]))
-dash_button("RadioEject", -0.095, 1.412, RZ, 0.018, 0.01)
-parts.append(box("RadioLCD", (0.15, 0.038, 0.002), (0, 1.38, RZ - 0.001), M["lcd"]))
-frame("RadioLCDRim", 0, 1.38, RZ - 0.0015, 0.156, 0.044, 0.003, M["black"])
-parts.append(dash_text("RadioStation", "FM1  98.4", 0.008, 1.379, RZ - 0.0025, 0.017, M["dtext"]))
-parts.append(dash_text("RadioMHz", "MHz", -0.058, 1.372, RZ - 0.0025, 0.0065, M["dtext"]))
-parts.append(dash_text("RadioST", "ST", 0.06, 1.392, RZ - 0.0025, 0.0065, M["dtext"]))
-for k in range(5):                                      # level meter
-    parts.append(box("RadioLevel", (0.004, 0.003 + k * 0.0012, 0.0005), (0.05 - k * 0.006, 1.364 + k * 0.0006, RZ - 0.0025), M["dtext"]))
-dash_knob("RadioVolume", 0.135, 1.372, RZ, 0.019, 0.014, ridges=22)
-dash_knob("RadioTune", -0.135, 1.372, RZ, 0.015, 0.012, ridges=18)
-parts.append(dash_text("RadioBrand", "SARI", 0.135, 1.417, RZ - 0.0006, 0.0075, M["trim"]))
-parts.append(box("RadioUSB", (0.012, 0.005, 0.001), (-0.15, 1.417, RZ - 0.0006), M["piano"]))
-parts.append(tube("RadioAux", (-0.125, 1.417, RZ - 0.0006), (0, 0, 1), 0.0028, 0.001, M["piano"], segs=10))
-for k, lab in enumerate(("BAND", "SRC")):
-    dash_button("RadioFn", 0.094, 1.39 - k * 0.019, RZ, 0.026, 0.013, lab, label_size=0.0048)
-for k, lab in enumerate(("AS", "DISP")):
-    dash_button("RadioFn", -0.094,1.39 - k * 0.019, RZ, 0.026, 0.013, lab, label_size=0.0048)
-for k in range(6):                                      # presets 1..6, left to right as the driver sees them
-    dash_button("RadioPreset", 0.12 - k * 0.048, 1.333, RZ, 0.04, 0.015, str(k + 1), label_size=0.008)
-
-# climate panel: temperature (blue..red scale), fan speed (0..4), air distribution; A/C, recirculation, rear demist
-CZ = 1.742                                              # climate panel front plane (stack panel front is 1.744)
-parts.append(box("ClimatePanel", (0.36, 0.115, 0.004), (0, 1.235, CZ + 0.002), M["black"], bevel=0.002))
-for k, kx in enumerate((0.11, 0.0, -0.11)):
-    dash_knob("ClimateKnob", kx, 1.248, CZ, 0.021, 0.016)
-    for i in range(9 if k != 1 else 5):
-        n = 9 if k != 1 else 5
+# heater / A/C controls: a small knob, then three big ones in wood squares (fan 0-4, temperature blue-red, air mode)
+CZ = SZ - 0.004
+parts.append(box("ClimatePanel", (0.37, 0.10, 0.003), (0, 1.27, CZ + 0.001), M["black"], bevel=0.002))
+dash_knob("ClimateSmall", 0.15, 1.272, CZ, 0.013, 0.012, ridges=14)
+for k, kx in enumerate((0.075, -0.012, -0.099)):
+    frame("KnobTrim", kx, 1.272, CZ - 0.002, 0.074, 0.074, 0.008, M["woodtrim"], d=0.005)
+    parts.append(box("KnobWell", (0.058, 0.058, 0.002), (kx, 1.272, CZ - 0.0015), M["dashdark"]))
+    dash_knob("ClimateKnob", kx, 1.272, CZ - 0.002, 0.019, 0.016)
+    n = 5 if k == 0 else 9
+    for i in range(n):
         th = math.radians(-120 + 240 * i / (n - 1))
         p = Vector((-math.sin(th), math.cos(th), 0))          # clockwise as the driver sees it (driver's right = -x)
-        if k == 0:                                             # temperature: coloured tick scale
+        if k == 0:                                             # fan speed numerals
+            parts.append(dash_text("FanNum", str(i), kx + p.x * 0.026, 1.272 + p.y * 0.026, CZ - 0.0045, 0.0062, M["label"]))
+        elif k == 1:                                           # temperature: blue .. red ring
             m = M["lampb"] if i < 4 else (M["label"] if i == 4 else M["lampr"])
-            parts.append(obox("TempTick", (kx + p.x * 0.029, 1.248 + p.y * 0.029, CZ - 0.0005), (0.003, 0.006, 0.001), m, ax=(p.y, -p.x, 0), ay=tuple(p)))
-        elif k == 1:                                           # fan speed numerals
-            parts.append(dash_text("FanNum", str(i), kx + p.x * 0.031, 1.248 + p.y * 0.031, CZ - 0.0005, 0.0075, M["label"]))
+            parts.append(obox("TempTick", (kx + p.x * 0.025, 1.272 + p.y * 0.025, CZ - 0.0045), (0.004, 0.006, 0.001), m, ax=(p.y, -p.x, 0), ay=tuple(p)))
         else:                                                  # distribution ticks
-            parts.append(obox("ModeTick", (kx + p.x * 0.029, 1.248 + p.y * 0.029, CZ - 0.0005), (0.002, 0.005, 0.001), M["label"], ax=(p.y, -p.x, 0), ay=tuple(p)))
-for k, lab in enumerate(("A/C", "REC", "DEF")):
-    bx = 0.07 - k * 0.07
-    dash_button("ClimateButton", bx, 1.195, CZ, 0.05, 0.017, lab, label_size=0.0065)
-    if k == 0:
-        parts.append(box("ACLed", (0.008, 0.002, 0.001), (bx, 1.2015, CZ - 0.0045), M["led"]))
+            parts.append(obox("ModeTick", (kx + p.x * 0.025, 1.272 + p.y * 0.025, CZ - 0.0045), (0.002, 0.005, 0.001), M["label"], ax=(p.y, -p.x, 0), ay=tuple(p)))
+dash_button("ClimateButton", 0.15, 1.236, CZ, 0.04, 0.014, "A/C", label_size=0.006)
+parts.append(box("ACLed", (0.008, 0.002, 0.001), (0.15, 1.2425, CZ - 0.0045), M["led"]))
+# narrow dark pocket between the cluster and the stack
+parts.append(box("DriverPocket", (0.05, 0.16, 0.004), (0.235, 1.36, 1.748), M["dashdark"], bevel=0.003))
 
 # light switch (rotary, left of the wheel) and fuse-box cover in the lower driver-side dash
 dash_knob("LightSwitch", 0.84, 1.30, 1.75, 0.024, 0.018, ridges=16)
@@ -675,25 +670,19 @@ parts.append(box("FuseCover", (0.17, 0.12, 0.006), (0.84, 1.13, 1.748), M["dash"
 frame("FuseGap", 0.84, 1.13, 1.7495, 0.176, 0.126, 0.004, M["black"], d=0.002)
 parts.append(box("FuseClip", (0.03, 0.008, 0.004), (0.84, 1.18, 1.744), M["black"], bevel=0.001))
 
-# passenger side: open upper tray (with receipt book and papers), embossed AIRBAG, lockable lower glovebox
-parts.append(dash_text("Airbag", "AIRBAG", -0.45, 1.505, 1.7493, 0.013, M["emboss"]))
-parts.append(box("TrayBack", (0.34, 0.08, 0.004), (-0.45, 1.40, 1.749), M["black"]))
-parts.append(box("TrayLipTop", (0.36, 0.012, 0.03), (-0.45, 1.446, 1.736), M["trim"], bevel=0.003))
-parts.append(box("TrayLipBottom", (0.36, 0.016, 0.04), (-0.45, 1.356, 1.731), M["dash"], bevel=0.004))
-for sx in (-1, 1):
-    parts.append(box("TraySide", (0.01, 0.09, 0.03), (-0.45 + sx * 0.175, 1.40, 1.736), M["dash"]))
-parts.append(obox("ReceiptBook", (-0.38, 1.389, 1.738), (0.1, 0.05, 0.022), M["paper"], ax=(1, 0.05, 0)))
-parts.append(obox("Papers", (-0.51, 1.385, 1.735), (0.13, 0.042, 0.03), M["paper"], ax=(1, -0.04, 0), ay=(0, 1, 0.25)))
-parts.append(obox("PapersCover", (-0.51, 1.386, 1.725), (0.13, 0.042, 0.003), M["lampr"], ax=(1, -0.04, 0), ay=(0, 1, 0.25)))
-GZ = 1.749
-parts.append(box("GloveFrame", (0.48, 0.24, 0.002), (-0.5, 1.19, GZ), M["black"]))
-parts.append(box("GloveLid", (0.46, 0.22, 0.012), (-0.5, 1.19, GZ - 0.007), M["dash"], bevel=0.006))
-parts.append(box("GloveInset", (0.4, 0.13, 0.004), (-0.5, 1.165, GZ - 0.014), M["dash"], bevel=0.0035))
-parts.append(box("GlovePocket", (0.12, 0.032, 0.002), (-0.5, 1.268, GZ - 0.0135), M["black"], bevel=0.003))
-parts.append(box("GloveHandle", (0.1, 0.012, 0.008), (-0.5, 1.264, GZ - 0.017), M["trim"], bevel=0.003))
-parts.append(tube("GloveLock", (-0.38, 1.268, GZ - 0.015), (0, 0, 1), 0.008, 0.006, M["chrome"], segs=16))
-parts.append(box("GloveKeySlot", (0.0015, 0.008, 0.001), (-0.38, 1.268, GZ - 0.0185), M["black"]))
-parts.append(box("GloveHinge", (0.42, 0.006, 0.003), (-0.5, 1.082, GZ - 0.003), M["black"]))
+
+# passenger side: gloss-black badge strip with the red "J10" script, two open cubbies, wood glovebox lid
+PZ = 1.749
+parts.append(box("BadgeStrip", (0.42, 0.05, 0.006), (-0.45, 1.49, PZ - 0.003), M["piano"], bevel=0.003))
+parts.append(text("BadgeJ10", "J10", (-0.57, 1.49, PZ - 0.0065), DASH_R, DASH_U, 0.034, M["badge"]))
+for k, cx in enumerate((-0.36, -0.55)):
+    parts.append(box("Cubby", (0.17, 0.06, 0.004), (cx, 1.405, PZ - 0.001), M["black"]))
+    frame("CubbyLip", cx, 1.405, PZ - 0.003, 0.18, 0.07, 0.006, M["dashdark"], d=0.005)
+GZ = PZ
+parts.append(box("GloveFrame", (0.4, 0.13, 0.002), (-0.45, 1.27, GZ), M["black"]))
+parts.append(box("GloveLid", (0.38, 0.115, 0.012), (-0.45, 1.27, GZ - 0.007), M["woodtrim"], bevel=0.008))
+parts.append(tube("GloveLock", (-0.45, 1.285, GZ - 0.015), (0, 0, 1), 0.009, 0.006, M["chrome"], segs=16))
+parts.append(box("GloveKeySlot", (0.0015, 0.009, 0.001), (-0.45, 1.285, GZ - 0.0185), M["black"]))
 
 # dash top: the dolmus classic, a burgundy dash mat with a gold border and pompoms along the windshield edge
 MAT_TOP = 1.596
@@ -755,16 +744,25 @@ for k in range(3):
 fan = join("DashFan", blades)
 set_origin(fan, tuple(FAN_C))
 movers.append(fan)
-parts.append(box("Console", (0.32, 0.36, 0.5), (0, 0.98, 1.6), M["dash"], bevel=0.03))
-parts.append(tube("GearLever", (0, 1.25, 1.55), (0, 1, -0.3), 0.012, 0.26, M["chrome"]))
-parts.append(tube("GearKnob", (0, 1.38, 1.51), (1, 0, 0), 0.03, 0.06, M["black"]))
-parts.append(box("CashTray", (0.3, 0.05, 0.22), (0, 1.17, 1.62), M["wood"], bevel=0.01))   # the dolmus driver's coin tray
+parts.append(box("Console", (0.32, 0.36, 0.5), (0, 0.98, 1.6), M["dashdark"], bevel=0.03))
+CT = 1.163                                              # console top
+for sx in (-1, 1):                                      # burl-wood U surround, as in the J10
+    parts.append(box("ConsoleTrim", (0.022, 0.008, 0.40), (sx * 0.128, CT, 1.56), M["woodtrim"], bevel=0.003))
+parts.append(box("ConsoleTrim", (0.278, 0.008, 0.022), (0, CT, 1.37), M["woodtrim"], bevel=0.003))
+parts.append(tube("GearBoot", (0, CT + 0.03, 1.52), (0, 1, -0.15), 0.046, 0.06, M["boot"], segs=20))
+parts.append(tube("GearBootTop", (0, CT + 0.075, 1.513), (0, 1, -0.2), 0.026, 0.04, M["boot"], segs=16))
+parts.append(tube("GearLever", (0, CT + 0.13, 1.502), (0, 1, -0.2), 0.009, 0.12, M["black"]))
+parts.append(tube("GearKnob", (0, CT + 0.2, 1.488), (0, 1, -0.2), 0.03, 0.055, M["black"], segs=20))
+parts.append(tube("GearKnobTop", (0, CT + 0.23, 1.482), (0, 1, -0.2), 0.022, 0.012, M["black"], segs=20))
+parts.append(torus("CupHolder", (-0.075, CT + 0.004, 1.41), (0, 1, 0), 0.034, 0.006, M["black"], seg=24, ring=6))
+parts.append(tube("CupHolderWell", (-0.075, CT + 0.001, 1.41), (0, 1, 0), 0.032, 0.004, M["black"], segs=24))
+parts.append(box("CashTray", (0.24, 0.04, 0.12), (0, CT + 0.02, 1.70), M["woodtrim"], bevel=0.008))   # the dolmus driver's coin tray
 parts.append(obox("RearViewMirror", (0, 2.48, 1.56), (0.28, 0.08, 0.02), M["black"], bevel=0.01))
 parts.append(obox("Visor", (0.5, 2.62, 1.42), (0.6, 0.02, 0.22), M["ceiling"], ay=(0, 1, 0.6)))
 parts.append(obox("Visor", (-0.5, 2.62, 1.42), (0.6, 0.02, 0.22), M["ceiling"], ay=(0, 1, 0.6)))
 parts.append(tube("Column", (0.5, 1.428, 1.814), (0, -0.42, 0.9), 0.04, 0.34, M["black"]))
 # J9: the engine sits under a cover between the front seats; the gear lever stands on it
-parts.append(box("EngineCover", (0.36, 0.34, 0.8), (0, 0.79, 2.05), M["dash"], bevel=0.05))
+parts.append(box("EngineCover", (0.36, 0.34, 0.8), (0, 0.79, 2.05), M["dashdark"], bevel=0.05))
 
 CAB_SHIFT = js(0, 0, CAB_DZ)
 for o in parts[_cab_start:] + movers:
@@ -802,11 +800,12 @@ body = join("Body", parts)
 SW_C = (0.5, 1.5, 1.66)
 SW_AX = Vector((0, 0.42, -0.9)).normalized()      # column axis pointing at the driver
 sw = [torus("SWRing", SW_C, SW_AX, 0.19, 0.018, M["black"], seg=40, ring=10),
-      tube("SWHub", SW_C, SW_AX, 0.055, 0.05, M["dash"]),
+      tube("SWHub", SW_C, SW_AX, 0.06, 0.05, M["woodtrim"]),
+      tube("SWBadge", tuple(Vector(SW_C) + SW_AX * 0.026), SW_AX, 0.02, 0.003, M["chrome"]),
       # side spokes angled 30 deg down (4 and 8 o'clock) so the driver sees the dials above them
-      *[obox("SWSpoke", tuple(Vector(SW_C) + sd * 0.1), (0.18, 0.03, 0.02), M["dash"], ax=tuple(sd), ay=tuple(SW_AX.cross(sd)))
+      *[obox("SWSpoke", tuple(Vector(SW_C) + sd * 0.1), (0.18, 0.03, 0.02), M["spoke"], ax=tuple(sd), ay=tuple(SW_AX.cross(sd)))
         for sd in [(Vector((s, 0, 0)) * math.cos(math.radians(30)) - CL_UP * math.sin(math.radians(30))).normalized() for s in (-1, 1)]],
-      obox("SWSpoke2", (0.5, 1.5 - 0.08 * 0.9, 1.66 - 0.08 * 0.42), (0.03, 0.16, 0.02), M["dash"], ax=(1, 0, 0), ay=tuple(SW_AX.cross(Vector((1, 0, 0)))))]
+      obox("SWSpoke2", (0.5, 1.5 - 0.08 * 0.9, 1.66 - 0.08 * 0.42), (0.03, 0.16, 0.02), M["spoke"], ax=(1, 0, 0), ay=tuple(SW_AX.cross(Vector((1, 0, 0)))))]
 steering = join("SteeringWheel", sw)
 set_origin(steering, SW_C)
 steering.location += CAB_SHIFT

@@ -251,7 +251,8 @@ namespace SariDolmus
             {
                 var go = new GameObject("Headlight");
                 go.transform.SetParent(game.bus.model.body, false);
-                go.transform.localPosition = new Vector3(i == 0 ? -.68f : .68f, 1.05f - BusModel.BodyPivotY, 3.2f);   // flat J9 nose
+                var hp = game.bus.Spec.Headlight;
+                go.transform.localPosition = new Vector3(i == 0 ? -hp.x : hp.x, hp.y - BusModel.BodyPivotY, hp.z);   // VehicleSpec
                 go.transform.localRotation = Quaternion.Euler(6, 0, 0);
                 var l = go.AddComponent<Light>();
                 l.type = LightType.Spot; l.spotAngle = 55; l.innerSpotAngle = 25; l.range = 45; l.intensity = 0;

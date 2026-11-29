@@ -23,6 +23,7 @@ namespace SariDolmus
         public OsmCity osmCity;
         public Windscreen windscreen;
         public TurnSignals signals;
+        public MapRoute mapRoute;   // real map only
         public FacadeLife facadeLife;
         VolumeProfile postProfile;
         int finesSeen;
@@ -88,7 +89,8 @@ namespace SariDolmus
             {
                 if (p == null || p.transform.IsChildOf(t)) continue;        // driver / seated passengers
                 var local = t.InverseTransformPoint(p.transform.position);
-                if (Mathf.Abs(local.x) < 1.25f && local.z > -3.7f && local.z < 3.4f && local.y < 1.2f)
+                var sp = bus.Spec;
+                if (Mathf.Abs(local.x) < sp.HitHalfX && local.z > sp.HitRearZ && local.z < sp.HitFrontZ && local.y < 1.2f)
                 {
                     p.Fall(p.transform.position - t.position);
                     GameOver("Bir yayaya çarptın.");
@@ -121,6 +123,7 @@ namespace SariDolmus
             sun = ApplyLighting(baked);
 
             // real map (OpenStreetMap, docs/HARITA_OSM.md) in its own scene; the made-up grid city elsewhere
+            VehicleSpec.Current = VehicleSpec.ById(GameSettings.Vehicle);   // J10 or e-JEST (chosen in the shop)
             RoadNet.Current = null;
             Osm = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == OsmScene;
             if (Osm)
@@ -176,6 +179,7 @@ namespace SariDolmus
             facadeLife = new GameObject("FacadeLife").AddComponent<FacadeLife>();         // shop names, laundry, dishes, geraniums
             facadeLife.transform.SetParent(transform, false);
             facadeLife.Build();
+            BuildObstacleColliders();   // tree trunks, lamp and signal poles (after Traffic: it adds the signal poles)
 
             var cam = Camera.main;
             if (cam == null) { cam = new GameObject("Main Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; cam.gameObject.AddComponent<AudioListener>(); }
@@ -189,7 +193,7 @@ namespace SariDolmus
             audioFx = busGo.AddComponent<BusAudio>();
             audioFx.Init(bus);
             mission.Paid += audioFx.Coins;
-            signals = busGo.AddComponent<TurnSignals>(); signals.Init(this, bus);   // Z / X / F indicators
+            signals = busGo.AddComponent<TurnSignals>(); signals.Init(this, bus);   // Q / E / F indicators
             for (int i = 0; i < Traffic.Cars.Count; i++) BusAudio.AddCarHum(Traffic.Cars[i].g, i);
 
             gameObject.AddComponent<ReflectionProbeWarmup>();
@@ -203,14 +207,44 @@ namespace SariDolmus
             shopScreen = gameObject.AddComponent<ShopScreen>();
             shopScreen.Init(this, shop, cam);
 
+            if (Osm) { mapRoute = MapRoute.Create(this); mission.Route = mapRoute; }   // GPS route on the map (real road graph)
             gameObject.AddComponent<Hud>().Init(this);
             Updater.Create(gameObject);   // checks GitHub for a newer release (installed builds only)
             Online.Create(this);          // other drivers via Supabase Realtime (Settings → Online)
             VoiceChat.Create(this);       // hold V: driver radio over the same channel
             QualityMenu.Apply(cam, motionBlur, filmGrain);
+            if (StartOnLoad) { StartOnLoad = false; StartGame(); }   // came from the shop's vehicle swap: no start screen
         }
 
         public const string BakedCityName = "CityBaked";
+
+        /// <summary>Tests: solid trunks / poles the dolmuş can hit.</summary>
+        public int ObstacleColliders;
+
+        /// <summary>
+        /// Solid tree trunks and street-lamp / signal poles: the dolmuş used to drive straight through them. Built from
+        /// the lists both maps already fill for the chase camera (CityBuilder.TreeCanopies: x, z, crown radius;
+        /// vertical CamObstacles segments standing on the ground). Static capsules, no rigidbody.
+        /// </summary>
+        void BuildObstacleColliders()
+        {
+            var root = new GameObject("ObstacleColliders").transform;
+            root.SetParent(transform, false);
+            var pm = new PhysicsMaterial("Trunk") { dynamicFriction = .25f, staticFriction = .25f, bounciness = .05f, frictionCombine = PhysicsMaterialCombine.Minimum };
+            void Add(Vector3 at, float r, float h)
+            {
+                var go = new GameObject("Obstacle");
+                go.transform.SetParent(root, false);
+                go.transform.position = at + Vector3.up * h / 2;
+                var c = go.AddComponent<CapsuleCollider>();
+                c.radius = r; c.height = h; c.direction = 1; c.sharedMaterial = pm;
+                ObstacleColliders++;
+            }
+            foreach (var t in CityBuilder.TreeCanopies) Add(new Vector3(t.x, 0, t.y), t.z < 1f ? .22f : .32f, 3.2f);   // trunk, servi thinner
+            foreach (var (a, b, _) in CamObstacles.Segments)
+                if (a.y < .5f && Mathf.Abs(a.x - b.x) < .01f && Mathf.Abs(a.z - b.z) < .01f && b.y > 2f)   // poles standing on the street
+                    Add(new Vector3(a.x, 0, a.z), .15f, Mathf.Min(b.y, 4f));
+        }
 
         /// <summary>Physics world: flat ground + a wall box for every collision rect (blocks/curbs, parked cars, city edge).</summary>
         void BuildColliders()
@@ -368,6 +402,18 @@ namespace SariDolmus
         }
 
         public void StartGame() { Started = true; bus.InputEnabled = true; audioFx.Horn(); }
+
+        /// <summary>Set before reloading the scene to skip the start screen once (vehicle swap in the shop).</summary>
+        public static bool StartOnLoad;
+
+        /// <summary>Shop → Araç: switch to another (owned) vehicle. The whole scene is rebuilt around it.</summary>
+        public void SwitchVehicle(int id)
+        {
+            if (id == GameSettings.Vehicle) return;
+            GameSettings.Vehicle = id;
+            StartOnLoad = Started;
+            Restart();
+        }
 
         public void SetPaused(bool v)
         {

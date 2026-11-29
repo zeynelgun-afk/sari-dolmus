@@ -13,7 +13,7 @@ namespace SariDolmus
         public static void Toast(string s) { toast = s; toastT = 2.4f; }
 
         public Game game;
-        Camera mapCam; RenderTexture mapRT;
+        Camera mapCam; RenderTexture mapRT, bigRT;   // minimap 512², big map (M) 1024²
         GUIStyle speedS, unitS;
         int lastKmh = -1; string kmhText = "0";
         GUIStyle big, small, title, body, btn, mission, toastS;
@@ -24,6 +24,7 @@ namespace SariDolmus
         {
             game = g;
             mapRT = new RenderTexture(512, 512, 16) { name = "MapRT" };
+            bigRT = new RenderTexture(1024, 1024, 16) { name = "MapRTBig" };
             var go = new GameObject("MapCamera");
             go.transform.SetParent(transform, false);
             mapCam = go.AddComponent<Camera>();
@@ -31,6 +32,18 @@ namespace SariDolmus
             mapCam.targetTexture = mapRT; mapCam.clearFlags = CameraClearFlags.SolidColor; mapCam.backgroundColor = MatLib.Hex(0x3b4048);
             mapCam.nearClipPlane = 1; mapCam.farClipPlane = 300; mapCam.depth = -10;
             white = Texture2D.whiteTexture;
+            // the map is a top-down render 200 m up: the city's distance fog washed it out to pale grey
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += MapFogOff;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += MapFogOn;
+        }
+
+        bool fogWas;
+        void MapFogOff(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) { fogWas = RenderSettings.fog; RenderSettings.fog = false; } }
+        void MapFogOn(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) RenderSettings.fog = fogWas; }
+        void OnDestroy()
+        {
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= MapFogOff;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= MapFogOn;
         }
 
         void Styles()
@@ -59,6 +72,61 @@ namespace SariDolmus
             mapCam.orthographicSize = full ? (Game.Osm && RoadNet.Current != null ? RoadNet.Current.Half + 40 : City.T / 2 + 30) : 70;
             if (full) mapCam.transform.SetPositionAndRotation(new Vector3(0, 200, 0), Quaternion.Euler(90, 0, 0));
             else mapCam.transform.SetPositionAndRotation(new Vector3(b.X + b.Fwd.x * 18, 200, b.Z + b.Fwd.z * 18), Quaternion.Euler(90, b.H * Mathf.Rad2Deg, 0));
+            var rt = full ? bigRT : mapRT;
+            if (mapCam.targetTexture != rt) mapCam.targetTexture = rt;
+            if (game.mapRoute != null) game.mapRoute.SetZoom(mapCam.orthographicSize);
+        }
+
+        /// <summary>Tests: the minimap / big map render target.</summary>
+        public RenderTexture MapTexture(bool big) => big ? bigRT : mapRT;
+
+        Texture2D busIcon;
+
+        /// <summary>
+        /// Map marker: a dolmuş seen from above, nose up — white body with a dark outline, tinted windscreen at the
+        /// front, the yellow roof "DOLMUŞ" sign and mirrors, so it reads as our van and not as a yellow box.
+        /// </summary>
+        static Texture2D MakeBusIcon()
+        {
+            const int Wd = 32, Ht = 64;
+            var t = new Texture2D(Wd, Ht, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var ink = new Color(.07f, .08f, .1f, 1); var body = new Color(.97f, .97f, .95f, 1);
+            var glass = new Color(.18f, .3f, .42f, 1); var sign = MatLib.Hex(0xf5b400); var roof = new Color(.86f, .87f, .88f, 1);
+            for (int y = 0; y < Ht; y++)
+                for (int x = 0; x < Wd; x++)
+                {
+                    float u = x + .5f, v = y + .5f;   // v: 0 = rear (bottom), Ht = nose (top)
+                    // rounded body rectangle x 5..27, y 3..61, corner radius 5
+                    float cx = Mathf.Clamp(u, 10, 22), cy = Mathf.Clamp(v, 8, 56);
+                    float d = Mathf.Sqrt((u - cx) * (u - cx) + (v - cy) * (v - cy)) - 5f;   // < 0 inside
+                    Color c = Color.clear;
+                    if (d < 0)
+                    {
+                        c = d > -1.6f ? ink : body;
+                        if (d <= -1.6f)
+                        {
+                            if (v > 47 && v < 57 && u > 7.5f && u < 24.5f) c = glass;                               // windscreen
+                            else if (v > 8 && v < 46 && u > 9 && u < 23) c = roof;                                  // roof panel
+                            if (v > 33 && v < 41 && u > 11 && u < 21) c = sign;                                     // roof sign
+                            if (v > 5 && v < 7.5f && u > 8 && u < 24) c = glass;                                    // rear glass
+                        }
+                    }
+                    else if (v > 47 && v < 51 && (u < 5 && u > 1.5f || u > 27 && u < 30.5f)) c = ink;             // mirrors
+                    else if (d < 1.2f) c = new Color(0, 0, 0, .35f * (1 - d / 1.2f));                              // soft shadow edge
+                    t.SetPixel(x, y, c);
+                }
+            t.Apply(false, true);
+            return t;
+        }
+
+        /// <summary>Bus marker centred on `c` (HUD units), rotated `deg` clockwise (0 = nose up).</summary>
+        void DrawBus(Vector2 c, float deg, float len)
+        {
+            if (busIcon == null) busIcon = MakeBusIcon();
+            var old = GUI.matrix;
+            GUI.matrix = old * Matrix4x4.TRS(c, Quaternion.Euler(0, 0, deg), Vector3.one) * Matrix4x4.TRS(-c, Quaternion.identity, Vector3.one);
+            GUI.DrawTexture(new Rect(c.x - len / 4, c.y - len / 2, len / 2, len), busIcon);
+            GUI.matrix = old;
         }
 
         Texture2D arrowTex;
@@ -86,6 +154,13 @@ namespace SariDolmus
             if (m.Target == null) return;
             if (arrowTex == null) arrowTex = MakeArrow();
             float dx = m.Target.px - b.X, dz = m.Target.pz - b.Z;
+            float dist = Mathf.Sqrt(dx * dx + dz * dz);
+            var route = game.mapRoute;
+            if (route != null && route.HasRoute)
+            {   // real map: aim at the route ~25 m ahead (turn here), and show the driving distance
+                dx = route.Ahead.x - b.X; dz = route.Ahead.y - b.Z;
+                dist = route.Length;
+            }
             float bearing = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
             float rel = Mathf.DeltaAngle(b.H * Mathf.Rad2Deg, bearing);
             var c = new Vector2(W / 2, 92);
@@ -96,7 +171,6 @@ namespace SariDolmus
             var oc = GUI.color; GUI.color = m.Pickup ? MatLib.Hex(0x37c26b) : MatLib.Hex(0xff8a1f);
             GUI.DrawTexture(new Rect(c.x - 22, c.y - 26, 44, 44), arrowTex);
             GUI.color = oc; GUI.matrix = old;
-            float dist = Mathf.Sqrt(dx * dx + dz * dz);
             GUI.Label(new Rect(c.x - 44, c.y + 22, 88, 30), dist < 1000 ? Mathf.RoundToInt(dist / 5) * 5 + " m" : (dist / 1000f).ToString("F1") + " km", navS);
             // real map: the stop's street under the arrow ("80. Yıl Caddesi · yolcu al")
             if (!string.IsNullOrEmpty(m.Target.name))
@@ -106,9 +180,10 @@ namespace SariDolmus
                 GUI.Label(new Rect(c.x - 150, c.y + 61, 300, 24), line, navName ??= new GUIStyle(navS) { fontSize = 15 });
             }
         }
-        GUIStyle navName;
+        GUIStyle navName, mapLegend;
+        static string RouteKm(float m) => m < 1000 ? Mathf.RoundToInt(m / 10) * 10 + " m" : (m / 1000f).ToString("F1") + " km";
 
-        /// <summary>Indicator tell-tales above the speedometer: green arrows flashing with the lamps (Z / X / F).</summary>
+        /// <summary>Indicator tell-tales above the speedometer: green arrows flashing with the lamps (Q / E / F).</summary>
         void SignalArrows(float W, float H)
         {
             var s = game.signals;
@@ -169,17 +244,24 @@ namespace SariDolmus
             {
                 float s = Mathf.Min(W * .92f, H * .85f);
                 Box(new Rect(0, 0, W, H), new Color(.08f, .1f, .12f, .6f));
-                GUI.DrawTexture(new Rect(W / 2 - s / 2, H / 2 - s / 2, s, s), mapRT);
-                GUI.Label(new Rect(W / 2 - s / 2, H / 2 + s / 2 + 4, s, 24), "Kapatmak için M", body);
+                GUI.DrawTexture(new Rect(W / 2 - s / 2, H / 2 - s / 2, s, s), bigRT);
+                // where we are: north-up map centred on the origin
+                float half = mapCam.orthographicSize;
+                var at = new Vector2(W / 2 + b.X / half * s / 2, H / 2 - b.Z / half * s / 2);
+                if (at.x > W / 2 - s / 2 && at.x < W / 2 + s / 2 && at.y > H / 2 - s / 2 && at.y < H / 2 + s / 2) DrawBus(at, b.H * Mathf.Rad2Deg, 44);
+                string legend = game.mapRoute != null && game.mapRoute.HasRoute
+                    ? (m.Pickup ? "Yeşil yol: yolcuya giden rota" : "Turuncu yol: ineceği durağa rota") + " · " + RouteKm(game.mapRoute.Length) + " · Kapatmak için M"
+                    : "Kapatmak için M";
+                GUI.Label(new Rect(W / 2 - s / 2, H / 2 + s / 2 + 4, s, 24), legend, mapLegend ??= new GUIStyle(body) { normal = { textColor = Color.white }, fontStyle = FontStyle.Bold });
             }
             else
             {
                 float s = Mathf.Min(200, W * .25f);
                 Box(new Rect(W - s - 18, 10, s + 8, s + 8), Color.white);
                 GUI.DrawTexture(new Rect(W - s - 14, 14, s, s), mapRT);
-                // bus marker at map centre offset (camera is 18 m ahead of the bus)
+                // dolmuş marker at map centre offset (camera is 18 m ahead of the bus); the van is ~7 m long
                 float k = s / (2 * 70f);
-                Box(new Rect(W - s - 14 + s / 2 - 5, 14 + s / 2 + 18 * k - 7, 10, 14), Y);
+                DrawBus(new Vector2(W - s - 14 + s / 2, 14 + s / 2 + 18 * k), 0, Mathf.Max(22, 7 * k * 1.6f));
             }
 
             // speedometer
@@ -210,9 +292,9 @@ namespace SariDolmus
                 "• Turuncu halkalı durağa götür ve dur: ücreti alırsın.\n" +
                 "• Hızlı girdiğin virajda minibüs kayar. Boşlukla el frenini çekip drift atabilirsin.\n" +
                 "• W A S D sür (S durunca geri vites) · Boşluk el freni · C kamera (dış / üst / sürücü / yolcu) · H korna\n" +
-                "• Z sol sinyal · X sağ sinyal (direksiyon düzelince kendi söner) · F dörtlü\n" +
+                "• Q sol sinyal · E sağ sinyal (direksiyon düzelince kendi söner) · F dörtlü\n" +
                 "• N gündüz / gün batımı / gece / dolunay · K bulutlu / güneşli / yağmur / kar / rüzgâr / fırtına (karda yol kayar). Ayarlar'dan mevsim ve otomatik hava.\n" +
-                "• Y arcade yardımı · G kalite · Q E etrafa bak · M harita · Esc duraklat\n" +
+                "• Y arcade yardımı · G kalite · fareyle sürükle: etrafa bak · M harita (gerçek haritada rota çizer) · Esc duraklat\n" +
                 "• B sanayi (mağaza): kasadaki parayla motor, lastik, fren, süspansiyon, konfor ve görünüm yükseltmeleri. Kasa kaydedilir.\n" +
                 "• Kırmızı ışıkta geçme: −50 TL. Yayaya çarparsan oyun biter! Bazı yolcular kaldırımda el kaldırarak bekler.",
                 "Kontağı çevir", () => game.StartGame(), W, withCode: true);
@@ -294,15 +376,29 @@ namespace SariDolmus
             }
             if (withCode && settingsOpen) { SettingsDialog(W); return; }
             bool start = !game.Started;
-            float H = 720f, w = Mathf.Min(520, W - 32), h = withCode ? (start ? 614 : 566) : 460;
+            // The card grows with its text: the old fixed 290 px text box overflowed into the name / settings / cheat
+            // rows on the start screen (the help text is ~25 lines in a 520 px card). The start card is wide instead.
+            float H = 720f, w = Mathf.Min(start ? 880 : 560, W - 32);
+            float textTop = Game.Osm ? 104 : 84;
+            float below = withCode ? (start ? 236 : 188) : 84;     // controls under the text, from the card's bottom
+            if (text != dlgText || w != dlgW) { dlgText = text; dlgW = w; dlgTextH = body.CalcHeight(new GUIContent(text), w - 48); }
+            float textH = Mathf.Min(dlgTextH, H - 16 - textTop - below);
+            float h = textTop + textH + below;
             Box(new Rect(0, 0, W, H), new Color(.08f, .1f, .12f, .45f));
             var r = new Rect(W / 2 - w / 2, H / 2 - h / 2, w, h);
             Box(r, Color.white); Box(new Rect(r.x, r.y, w, 10), Y);
-            GUI.Label(new Rect(r.x + 24, r.y + 20, w - 48, 56), head, title);
+            GUI.Label(new Rect(r.x + 24, r.y + 18, w - 220, 56), head, title);
             GUI.Label(new Rect(r.x + w - 174, r.y + 18, 150, 20), VersionText, versionS);
-            // real map: where we are, and the OpenStreetMap credit the ODbL licence requires
-            if (Game.Osm) GUI.Label(new Rect(r.x + 24, r.y + 56, w - 48, 20), "Adana · Çukurova · Huzurevleri — harita © OpenStreetMap katkıda bulunanlar", versionS);
-            GUI.Label(new Rect(r.x + 24, r.y + 80, w - 48, 290), text, body);
+            // real map: where we are, and the OpenStreetMap credit the ODbL licence requires (own line under the title)
+            if (Game.Osm) GUI.Label(new Rect(r.x + 24, r.y + 76, w - 48, 20), start ? "Adana · Çukurova · Huzurevleri — harita © OpenStreetMap katkıda bulunanlar" : "Huzurevleri, Adana · harita © OpenStreetMap katkıda bulunanlar", creditS ??= new GUIStyle(small) { alignment = TextAnchor.UpperLeft });
+            var textR = new Rect(r.x + 24, r.y + textTop, w - 48, textH);
+            if (dlgTextH <= textH + .5f) GUI.Label(textR, text, body);
+            else
+            {   // very small windows: the help text scrolls instead of running under the buttons
+                dlgScroll = GUI.BeginScrollView(textR, dlgScroll, new Rect(0, 0, w - 66, dlgTextH));
+                GUI.Label(new Rect(0, 0, w - 66, dlgTextH), text, body);
+                GUI.EndScrollView();
+            }
             if (withCode)
             {
                 float bw = (w - 48 - 8) / 2;
@@ -319,7 +415,23 @@ namespace SariDolmus
             }
             typing = GUIUtility.keyboardControl != 0;   // a text field has the keyboard: Space/Enter must not start the game
             bool needName = start && withCode && string.IsNullOrEmpty(GameSettings.PlayerName);
-            if (GUI.Button(new Rect(r.x + 24, r.y + h - 72, w - 48, 52), needName ? "Önce adını yaz" : button, btn) && !needName) onClick();
+            // main action + quit (the game had no way out besides closing the window)
+            float qw = Mathf.Min(170, (w - 48) * .32f), mw = w - 48 - qw - 8;
+            if (GUI.Button(new Rect(r.x + 24, r.y + h - 72, mw, 52), needName ? "Önce adını yaz" : button, btn) && !needName) onClick();
+            if (GUI.Button(new Rect(r.x + 32 + mw, r.y + h - 72, qw, 52), "Çıkış", quitS ??= new GUIStyle(btn) { fontSize = 20 })) Quit();
+        }
+
+        string dlgText; float dlgW, dlgTextH; Vector2 dlgScroll;
+        GUIStyle creditS, quitS;
+
+        /// <summary>Leave the game (the wallet and upgrades are saved by Shop.OnApplicationQuit).</summary>
+        static void Quit()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         /// <summary>Settings: automatic time of day / weather, season (random or fixed), change speed, update check.</summary>

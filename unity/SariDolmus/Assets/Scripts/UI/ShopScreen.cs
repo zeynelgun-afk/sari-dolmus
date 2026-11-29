@@ -22,7 +22,7 @@ namespace SariDolmus
         static readonly Vector3 StageOrigin = new Vector3(0, -500, 0);
         const float Depth = 6f, Fov = 30f;
 
-        enum Kind { TabPerf, TabLook, Close, Perf, Option }
+        enum Kind { TabPerf, TabLook, Close, Perf, Option, TabCar, Vehicle }
 
         class Icon
         {
@@ -38,7 +38,7 @@ namespace SariDolmus
 
         Game game; Shop shop;
         Camera baseCam, cam;
-        Transform stage, pagePerf, pageLook, moneyRoot, backdrop, backdropEdge;
+        Transform stage, pagePerf, pageLook, pageCar, moneyRoot, backdrop, backdropEdge;
         readonly List<Icon> icons = new List<Icon>();
         readonly Dictionary<Collider, Icon> byCollider = new Dictionary<Collider, Icon>();
         readonly List<GameObject> moneyCoins = new List<GameObject>(), moneyBars = new List<GameObject>();
@@ -88,7 +88,7 @@ namespace SariDolmus
             goldDim = MatLib.Flat(MatLib.Hex(0x6d6f75), .3f, .2f);
             ringMat = MatLib.Emissive(MatLib.Hex(0xffd23a), MatLib.Hex(0xffc000), 1.2f);
 
-            pagePerf = Child(stage, "Perf"); pageLook = Child(stage, "Look");
+            pagePerf = Child(stage, "Perf"); pageLook = Child(stage, "Look"); pageCar = Child(stage, "Car");
             moneyRoot = Child(stage, "Till");
             Build();
             SetLayer(stage.gameObject);
@@ -145,6 +145,11 @@ namespace SariDolmus
             {
                 case Kind.TabPerf: tab = 0; Refresh(); ic.pulse = 1; break;
                 case Kind.TabLook: tab = 1; Refresh(); ic.pulse = 1; break;
+                case Kind.TabCar: tab = 2; Refresh(); ic.pulse = 1; break;
+                case Kind.Vehicle:
+                    // owned → drive it, not owned → buy and drive it (the scene reloads around the new vehicle)
+                    if (shop.ChooseVehicle(ic.a)) { ic.pulse = 1; if (ic.a != shop.CurrentVehicle) game.audioFx.Coins(); } else ic.shake = 1;
+                    break;
                 case Kind.Close: game.SetShopOpen(false); break;
                 case Kind.Perf:
                     if (shop.BuyLevel(ic.a)) { ic.pulse = 1; game.audioFx.Coins(); } else ic.shake = 1;
@@ -171,7 +176,8 @@ namespace SariDolmus
                 float s = ic.size * (1 + .18f * ic.hover + .35f * Mathf.Sin(ic.pulse * Mathf.PI));
                 ic.vis.localScale = new Vector3(s, s, s);
                 // sway instead of a full turn: flat items (mats, boards, stickers) would show their thin edge
-                float yaw = ic.kind == Kind.Option || ic.kind == Kind.Perf ? Mathf.Sin(ic.spin * .03f) * 38f : 0;
+                float yaw = ic.kind == Kind.Option || ic.kind == Kind.Perf ? Mathf.Sin(ic.spin * .03f) * 38f
+                          : ic.kind == Kind.Vehicle ? 150f + ic.spin * .5f : 0;   // vehicles turn slowly on their stand
                 ic.vis.localRotation = Quaternion.Euler(14f, yaw, 0);
                 ic.vis.localPosition = new Vector3(Mathf.Sin(t * 40f) * .06f * ic.shake * ic.size * 4f, 0, 0);
                 if (ic.coins != null && ic.coins.gameObject.activeSelf)
@@ -189,10 +195,17 @@ namespace SariDolmus
         {
             pagePerf.gameObject.SetActive(tab == 0);
             pageLook.gameObject.SetActive(tab == 1);
+            pageCar.gameObject.SetActive(tab == 2);
             foreach (var ic in icons)
             {
-                if (ic.kind == Kind.TabPerf || ic.kind == Kind.TabLook)
-                    ic.ring.SetActive((ic.kind == Kind.TabPerf) == (tab == 0));
+                if (ic.kind == Kind.TabPerf || ic.kind == Kind.TabLook || ic.kind == Kind.TabCar)
+                    ic.ring.SetActive(ic.kind == Kind.TabPerf ? tab == 0 : ic.kind == Kind.TabLook ? tab == 1 : tab == 2);
+                else if (ic.kind == Kind.Vehicle)
+                {
+                    bool owned = shop.OwnsVehicle(ic.a);
+                    ic.ring.SetActive(shop.CurrentVehicle == ic.a);
+                    SetCoins(ic, owned ? 0 : 9, shop.Money >= Shop.VehiclePrice[ic.a]);
+                }
                 else if (ic.kind == Kind.Perf)
                 {
                     int lvl = shop.Level(ic.a), price = shop.NextPrice(ic.a);
@@ -231,7 +244,8 @@ namespace SariDolmus
             foreach (var ic in icons)
             {
                 if (ic.coinR == null) continue;
-                int price = ic.kind == Kind.Perf ? shop.NextPrice(ic.a) : ic.kind == Kind.Option ? Shop.Looks[ic.a].opts[ic.b].price : -1;
+                int price = ic.kind == Kind.Perf ? shop.NextPrice(ic.a) : ic.kind == Kind.Option ? Shop.Looks[ic.a].opts[ic.b].price
+                          : ic.kind == Kind.Vehicle ? Shop.VehiclePrice[ic.a] : -1;
                 var mat = price >= 0 && moneyShown >= price ? gold : goldDim;
                 for (int k = 0; k < ic.coinR.Length; k++) ic.coinR[k].sharedMaterial = mat;
             }
@@ -334,7 +348,18 @@ namespace SariDolmus
             // tabs + close (always visible)
             var tp = Add(stage, Kind.TabPerf, 0, 0, new Vector2(.06f, .92f), .075f, -1); Wrench(tp.vis); tp.ring = Ring(tp, -.55f);
             var tl = Add(stage, Kind.TabLook, 0, 0, new Vector2(.14f, .92f), .075f, -1); Brush(tl.vis); tl.ring = Ring(tl, -.55f);
+            var tc = Add(stage, Kind.TabCar, 0, 0, new Vector2(.22f, .92f), .075f, -1); MiniVan(tc.vis); tc.ring = Ring(tc, -.55f);
             var cl = Add(stage, Kind.Close, 0, 0, new Vector2(.44f, .92f), .06f, -1); Cross(cl.vis);
+
+            // vehicles page: each vehicle as a turning scale model (the real game model), price coins under it
+            for (int v = 0; v < VehicleSpec.All.Length; v++)
+            {
+                var ic = Add(pageCar, Kind.Vehicle, v, 0, new Vector2(.24f, .64f - v * .34f), .2f, 2);
+                ScaleModel(ic.vis, VehicleSpec.All[v]);
+                ic.ring = Ring(ic, -.42f);
+                Coins(ic, 9, 1.05f);
+                Card(ic, 2.0f, 1.45f, 0);
+            }
 
             // performance page: five big icons in a column, level lamps and the next price to their right
             for (int p = 0; p < Shop.Perfs.Length; p++)
@@ -370,7 +395,7 @@ namespace SariDolmus
                     Card(ic, 1.3f, 1.55f, 0);
                 }
             }
-            foreach (var ic in icons) if (ic.kind == Kind.TabPerf || ic.kind == Kind.TabLook || ic.kind == Kind.Close) Card(ic, 1.35f, 1.35f, 0);
+            foreach (var ic in icons) if (ic.kind == Kind.TabPerf || ic.kind == Kind.TabLook || ic.kind == Kind.TabCar || ic.kind == Kind.Close) Card(ic, 1.35f, 1.35f, 0);
 
             // till
             for (int i = 0; i < 8; i++)
@@ -535,6 +560,38 @@ namespace SariDolmus
                 P(v, PrimitiveType.Cube, new Vector3(Mathf.Cos(a) * .4f, Mathf.Sin(a) * .4f, 0), new Vector3(.17f, .09f, .09f), red, new Vector3(0, 0, a * Mathf.Rad2Deg + 90));
             }
             P(v, PrimitiveType.Cube, Vector3.zero, new Vector3(.8f, .09f, .09f), red, new Vector3(0, 0, 45));
+        }
+
+        /// <summary>The vehicle's own game model shrunk to icon size (unit size = ~1.5 icon widths long), in its factory colour.</summary>
+        void ScaleModel(Transform v, VehicleSpec spec)
+        {
+            var prefab = Resources.Load<GameObject>("Models/" + spec.Model);
+            if (prefab == null) { MiniVan(v); return; }
+            var g = Instantiate(prefab, v);
+            float k = 1.5f / 7f;
+            g.transform.localScale = Vector3.one * k;
+            g.transform.localPosition = new Vector3(0, -.3f, 0);
+            foreach (var r in g.GetComponentsInChildren<Renderer>(true))
+            {
+                var mats = r.materials;   // instances: the imported asset stays untouched
+                foreach (var m in mats)
+                {
+                    string n = m.name.ToLowerInvariant();
+                    if (n.StartsWith("paint")) MatLib.SetColor(m, spec.FactoryPaint);
+                    else if (n.Contains("glass")) MatLib.MakeTransparent(m, .35f);
+                }
+            }
+        }
+
+        /// <summary>Tab icon: a little boxy minibus (body, dark window band, wheels).</summary>
+        void MiniVan(Transform v)
+        {
+            var paint = MatLib.Flat(MatLib.Hex(0xf2ab00), .35f); var dark = MatLib.Flat(MatLib.Hex(0x1d2a38), .6f); var tyre = MatLib.Flat(MatLib.Hex(0x1a1a1c), .3f);
+            P(v, PrimitiveType.Cube, new Vector3(0, .05f, 0), new Vector3(1f, .5f, .4f), paint);
+            P(v, PrimitiveType.Cube, new Vector3(-.02f, .15f, -.205f), new Vector3(.86f, .17f, .02f), dark);
+            P(v, PrimitiveType.Cube, new Vector3(.51f, .12f, 0), new Vector3(.02f, .26f, .34f), dark);
+            foreach (float x in new[] { -.3f, .3f })
+                P(v, PrimitiveType.Cylinder, new Vector3(x, -.22f, -.2f), new Vector3(.2f, .03f, .2f), tyre, new Vector3(90, 0, 0));
         }
 
         void Wrench(Transform v)

@@ -1,6 +1,6 @@
 # Blender scriptleri
 
-Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`. Her `make_*.py` sahneyi sıfırdan kurar (`read_factory_settings(use_empty=True)`) ve FBX dışa aktarır. `out/*.blend` dosyaları kaynak değil, sadece bakmak ve elle denemek için üretilir.
+Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`. Linux makinesinde (CachyOS) Blender 4.5.15: `~/Applications/blender-4.5.15-linux-x64/blender`; `make_dolmus.py` ve `tools/preview.py` bu sürümde de çalışıyor (2026-11-29). Her `make_*.py` sahneyi sıfırdan kurar (`read_factory_settings(use_empty=True)`) ve FBX dışa aktarır. `out/*.blend` dosyaları kaynak değil, sadece bakmak ve elle denemek için üretilir.
 
 ## Çalıştırma ve doğrulama
 - Hepsi: `blender/build_all.ps1`. Yeni bir script eklediğinde `$jobs` listesine de ekle.
@@ -30,6 +30,7 @@ Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`. Her 
   - `DialMarks`, `Needle`, `Gauges`, `DisplayText`, `LedGreen` → `BusModel` emisyon verir (FBX emisyonuna güvenme)
 - Gövde içi boş bir kabuk: Solidify (iç yüzeylere `InteriorPanel` materyali) ve ardından Boolean (EXACT) ile pencere/kapı boşlukları açılır. `join()` modifier'ları önce uygular; elle join yaparsan modifier'lar kaybolur.
 - Konkav n-gon bırakma, Unity bunları yanlış üçgenler.
+- `obox`/`box` kutu izdüşümlü UV üretir (metre başına 4 doku tekrarı). Unity `WoodTrim` ve `SeatFabric` malzemelerine kodla üretilen ahşap/kumaş dokusunu bu UV'lerle koyar; silindir ve torus'ta UV yok (düz renk).
 - Hafif ticari araçlar (`make_van.py --kind van|pickup` → `Van.fbx`, `Pickup.fbx`):
   - Sözleşme `make_car.py` ile aynı: `Paint` beyaz (Unity örnek başına boyar), `TailLight`, `Wheel_*`.
   - Boylar 4,7 m ve 5,1 m. Unity'de `Traffic.Car.len` bu boylara göre ayarlı; modeli uzatırsan onu da güncelle.
@@ -41,3 +42,4 @@ Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`. Her 
   - Unity'de yaprak malzemeleri opak, alpha clip'li, speküler ve yansıması kapalı (`ModelImportRules`). Kurallar değişince oradaki `GetVersion()` sayısını artır.
   - Bmesh ile yeni UV katmanı açarken adı ortak `UV` sabiti olmalı. Blender 5 bmesh'te isimsiz katmanı "Float2" diye adlandırıyor; iki ayrı UV seti olunca Unity yaprak kartlarını yanlış UV ile çizip görünmez yapıyor.
 - Dolmuş gövdesi Karsan J9/J10 tipi düz burun (profil `profile_points`, ön cam `WS_*`). Kokpit (`_cab_start`'tan direksiyon kolonuna kadar olan parçalar, ibreler, fan, direksiyon, ön koltuklar, `Eye_Driver`) eski uzun kaputlu konumunda yazılı ve blok hâlinde `CAB_DZ` (0,45 m) öne taşınıyor. Yeni kokpit parçası eklerken eski koordinatlarla yaz. `preview.py` bu kaymayı `Eye_Driver`'dan okur. Unity tarafında güzergâh tabelası ve saçak z'si (`BusModel`) ön cama bağlı; ön camı oynatırsan onları da güncelle. Aynısı silecekler ve cam damlaları (`Windscreen.cs`) için de geçerli. Silecekler modelde yok, Unity'de kuruluyor.
+- e-JEST (`make_ejest.py` → `EJest.fbx`): `make_dolmus.py`'nin args/malzeme/yardımcı/kabuk bölümlerini ve `dial`, `dash_knob`, `dash_button`, `frame` fonksiyonlarını kendi kaynağından `exec` ile alır; J10 betiğinde bu bölümlerin sınır yorumlarını (`# window openings (JS space)` ve `def ...`) değiştirirsen e-JEST kırılır. Ölçüler katalogdan; Unity karşılıkları `VehicleSpec.EJest` (ön cam çizgisi `ws_outer_z`, kapı, lambalar). Tuzaklar (2026-11-29): (1) taban çizgisi tekerlek merkezinin altında olunca kemerler 180°'den büyük yay oluyor, küçültülmüş profil kendini kesip bütün EXACT boolean'ları gövdeyi silecek hâle getiriyordu; taban 0,40'ta, alt görünümü gri etekler veriyor. (2) Küçük yarıçaplı köşe içe büzülünce düğüm atıyor; arka alt köşe keskin. (3) Kapı kesicisi gövdenin alt kenarının altına uzanmalı. Profili değiştirince `profile_points()` kenarlarını çiftler hâlinde kesişim için test et ve gövdenin hacmini (`bmesh.calc_volume`) kontrol et.
