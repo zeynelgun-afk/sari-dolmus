@@ -95,6 +95,15 @@ namespace SariDolmus
             mapCam.orthographic = true; mapCam.orthographicSize = 70;
             mapCam.targetTexture = mapRT; mapCam.clearFlags = CameraClearFlags.SolidColor; mapCam.backgroundColor = MatLib.Hex(0x3b4048);
             mapCam.nearClipPlane = 1; mapCam.farClipPlane = 300; mapCam.depth = -10;
+            // the map renders every frame: skip what it never shows. Shadows: the camera is 200 m up, beyond the 150 m
+            // shadow distance, so its four 4096² cascades were drawn and cleared for nothing; no opaque / depth copies
+            // (nothing reads them); SSAO is switched off around its render (MapFogOff / MapFogOn). Measured 2026-12-06.
+            var md = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(mapCam);
+            md.renderShadows = false; md.renderPostProcessing = false;
+            md.requiresColorOption = UnityEngine.Rendering.Universal.CameraOverrideOption.Off;
+            md.requiresDepthOption = UnityEngine.Rendering.Universal.CameraOverrideOption.Off;
+            md.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
+            md.stopNaN = false; md.dithering = false;
             white = Texture2D.whiteTexture;
             // the map is a top-down render 200 m up: the city's distance fog washed it out to pale grey
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += MapFogOff;
@@ -102,8 +111,10 @@ namespace SariDolmus
         }
 
         bool fogWas;
-        void MapFogOff(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) { fogWas = RenderSettings.fog; RenderSettings.fog = false; } }
-        void MapFogOn(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) RenderSettings.fog = fogWas; }
+        /// <summary>Tests (PerfBench): render the map with SSAO as before.</summary>
+        public static bool MapSsao;
+        void MapFogOff(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) { fogWas = RenderSettings.fog; RenderSettings.fog = false; if (!MapSsao) QualityMenu.SuspendSsao(true); } }
+        void MapFogOn(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c) { if (c == mapCam) { RenderSettings.fog = fogWas; QualityMenu.SuspendSsao(false); } }
         void OnDestroy()
         {
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= MapFogOff;
@@ -141,7 +152,20 @@ namespace SariDolmus
             var rt = full ? bigRT : mapRT;
             if (mapCam.targetTexture != rt) mapCam.targetTexture = rt;
             if (game.mapRoute != null) game.mapRoute.SetZoom(mapCam.orthographicSize);
+            // The map camera draws the city a second time (measured 2026-12-06, Radeon 890M, power-saver: ~1.5 ms GPU
+            // and up to ~4 ms main thread). While the world runs the minimap is redrawn every second frame (30 Hz at
+            // 60 fps; it moves < 1 px per frame); while it stands still (pause, big map, shop, game over) only for two
+            // frames after a change, so the big map (M) is drawn once instead of every frame.
+            bool still = game.Paused || game.MapOpen || game.ShopOpen || game.IsOver;
+            if (still != mapStill || full != mapFull) { mapStill = still; mapFull = full; mapFresh = 2; }
+            bool draw = MapEveryFrame || mapFresh > 0 || (!still && (Time.frameCount & 1) == 0);
+            if (mapFresh > 0) mapFresh--;
+            if (mapCam.enabled != draw) mapCam.enabled = draw;
         }
+
+        bool mapStill, mapFull; int mapFresh = 2;
+        /// <summary>Tests (PerfBench legacy A/B): redraw the map every frame as before.</summary>
+        public static bool MapEveryFrame;
 
         /// <summary>Tests: the minimap / big map render target.</summary>
         public RenderTexture MapTexture(bool big) => big ? bigRT : mapRT;

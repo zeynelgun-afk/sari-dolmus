@@ -9,7 +9,7 @@ namespace SariDolmus
     /// and logs handedness checks ("[AutoShot]" lines). Only active when the editor/player is started with
     /// "-sdShots &lt;dir&gt;" (see BatchTools.PlaySnapshots). Exits the editor when done.
     /// </summary>
-    public class AutoShot : MonoBehaviour
+    public partial class AutoShot : MonoBehaviour
     {
         string dir;
 
@@ -43,6 +43,18 @@ namespace SariDolmus
                     yield return Wait(1f);
                 }
                 yield return Sweep(game, sweepDir);
+                Quit(); yield break;
+            }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdPerf") >= 0)
+            {   // perf-only run on the real map (PerfBench.cs), then quit
+                if (!Game.Osm)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(Game.OsmScene);
+                    yield return null;
+                    while ((game = FindAnyObjectByType<Game>()) == null || !Game.Osm) yield return null;
+                    yield return Wait(1f);
+                }
+                yield return PerfBench(game);
                 Quit(); yield break;
             }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdMirrorsOnly") >= 0)

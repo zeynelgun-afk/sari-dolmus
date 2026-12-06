@@ -190,6 +190,8 @@ namespace SariDolmus
             var camData = cam.GetUniversalAdditionalCameraData();
             camData.renderPostProcessing = true;
             camData.renderShadows = true;
+            // no shader samples the opaque colour copy (_CameraOpaqueTexture): skip that full-screen copy every frame
+            camData.requiresColorOption = CameraOverrideOption.Off;
             SetupPostFx();
 
             audioFx = busGo.AddComponent<BusAudio>();
@@ -203,6 +205,12 @@ namespace SariDolmus
             atmosphere.Init(this, sun, postProfile);
             if (bus.model.body != null) { windscreen = bus.model.gameObject.AddComponent<Windscreen>(); windscreen.Init(bus.model, bus); }   // rain + wipers
             mirrors = Mirrors.Create(this, cam);   // working rear-view and side mirrors (driver's seat only)
+            // distance culling the GPU Resident Drawer does not do itself (fully fogged small stuff, detail distance)
+            var far = FarCull.Create(this, cam);
+            var cityRoot = Osm ? osmCity.transform : (GameObject.Find(BakedCityName)?.transform ?? transform.Find("City"));
+            far.Register(cityRoot); far.Register(facadeLife.transform); far.Register(mission.transform.Find("Duraklar"));   // not the moving ring / arrow
+            if (roadDetails != null) far.Register(roadDetails.transform);
+            var dressing = transform.Find("StreetFurniture"); if (dressing != null) far.Register(dressing);
 
             // shop after bus/mission/audio: loads the save (wallet, upgrades) and applies it
             shop = gameObject.AddComponent<Shop>();
@@ -406,6 +414,15 @@ namespace SariDolmus
 
         public void StartGame() { Started = true; bus.InputEnabled = true; audioFx.Horn(); }
 
+        /// <summary>Tests (PerfBench): the world stands still (timeScale 0) while the HUD keeps drawing as in play.</summary>
+        public static bool TestFreeze;
+        /// <summary>Tests (PerfBench): skip a system's per-frame update to measure its CPU cost (1 traffic, 2 pedestrians).</summary>
+        public static int TestSkip;
+        /// <summary>Tests (PerfBench): this frame's main-thread time of the bus + mission, traffic and walker ticks (ms).</summary>
+        public static float TestMsBusMission, TestMsTraffic, TestMsPeople;
+        static readonly System.Diagnostics.Stopwatch TestClock = System.Diagnostics.Stopwatch.StartNew();
+        static readonly double TickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
         /// <summary>Set before reloading the scene to skip the start screen once (vehicle swap in the shop).</summary>
         public static bool StartOnLoad;
 
@@ -472,13 +489,19 @@ namespace SariDolmus
             else if (Inp.AnyStartDown && Hud.CanStart) StartGame();   // not while typing, and only with a driver name
 
             CheckPedestrianHit();
-            bool frozen = Paused || MapOpen || IsOver || ShopOpen;
+            bool frozen = Paused || MapOpen || IsOver || ShopOpen || TestFreeze;
             QualityMenu.Tick(Time.unscaledDeltaTime, Started && !frozen);   // automatic quality watches the frame rate
             Time.timeScale = frozen ? 0 : 1;   // freezes the rigidbody simulation too
             float dt = frozen ? 0 : Mathf.Min(.05f, Time.deltaTime);
+            long t0 = TestClock.ElapsedTicks;
             if (Started && !frozen) bus.Tick(dt);
             mission.Tick(dt, Started && !frozen);
-            if (!frozen) { traffic.Tick(dt); pedestrians.Tick(dt); }
+            long t1 = TestClock.ElapsedTicks;
+            if (!frozen && (TestSkip & 1) == 0) traffic.Tick(dt);
+            long t2 = TestClock.ElapsedTicks;
+            if (!frozen && (TestSkip & 2) == 0) pedestrians.Tick(dt);
+            long t3 = TestClock.ElapsedTicks;
+            TestMsBusMission = (float)((t1 - t0) * TickMs); TestMsTraffic = (float)((t2 - t1) * TickMs); TestMsPeople = (float)((t3 - t2) * TickMs);
             while (finesSeen < Traffic.RedLightFines) { finesSeen++; mission.Money -= 50; }
             if (ShopOpen)
             {

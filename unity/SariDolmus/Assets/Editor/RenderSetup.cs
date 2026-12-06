@@ -31,7 +31,10 @@ namespace SariDolmus.EditorTools
                 changed |= Set(a.mainLightShadowmapResolution, 4096, v => a.mainLightShadowmapResolution = v);
                 changed |= Set(a.upscalingFilter, UpscalingFilterSelection.STP, v => a.upscalingFilter = v);
                 changed |= Set(a.renderScale, .77f, v => a.renderScale = v);
-                changed |= Set(a.gpuResidentDrawerMode, GPUResidentDrawerMode.InstancedDrawing, v => a.gpuResidentDrawerMode = v);
+                // GPU Resident Drawer OFF (2026-12-07): on the Radeon 890M (Vulkan) the same frame drew 4.4 ms GPU and
+                // ~3 ms main thread faster without it (paired A/B in PerfBench, street view, Yüksek), and it ignores
+                // Camera.layerCullDistances. FarCull does the distance culling either way. SRP Batcher stays on.
+                changed |= Set(a.gpuResidentDrawerMode, GPUResidentDrawerMode.Disabled, v => a.gpuResidentDrawerMode = v);
                 // GPU occlusion culling OFF: in the interactive editor it culled the whole city for the main camera
                 // (only TextMesh and the minimap camera still drew). Re-test with AutoShot before enabling again.
                 changed |= Set(a.gpuResidentDrawerEnableOcclusionCullingInCameras, false, v => a.gpuResidentDrawerEnableOcclusionCullingInCameras = v);
@@ -44,7 +47,7 @@ namespace SariDolmus.EditorTools
                 if (changed) EditorUtility.SetDirty(a);
             }
 
-            // GPU Resident Drawer prerequisites: keep all BRG shader variants, no static batching
+            // (former) GPU Resident Drawer prerequisites, kept so it can be switched back on: all BRG shader variants, no static batching
             // (EditorGraphicsSettings.batchRendererGroupShaderStrippingMode is read-only, so go through the serialized asset)
             if (EditorGraphicsSettings.batchRendererGroupShaderStrippingMode != BatchRendererGroupStrippingMode.KeepAll)
             {

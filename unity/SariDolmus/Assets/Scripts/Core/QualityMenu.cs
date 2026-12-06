@@ -25,6 +25,10 @@ namespace SariDolmus
         public static readonly string[] ModeNames = { "Otomatik (en yüksekten başlar)", "Yüksek", "Orta", "Düşük" };
         /// <summary>Street lamps further than this from the camera keep their light off (Atmosphere).</summary>
         public static float LampLightRadius => Current == Level.Dusuk ? 35f : Current == Level.Orta ? 70f : 120f;
+        /// <summary>Draw distance of the small "detail" layer (FarCull; Camera.layerCullDistances alone is ignored by the
+        /// GPU Resident Drawer). Yüksek: no limit of its own, only the fog (FarCull). Tests may override it.</summary>
+        public static float DetailCullDistance => TestDetailCull > 0 ? TestDetailCull : Current == Level.Dusuk ? 45f : Current == Level.Orta ? 80f : float.MaxValue;
+        public static float TestDetailCull;
 
         static UniversalRenderPipelineAsset asset;
         static (float scale, float shadowDist, int shadowRes, int cascades) original;
@@ -51,7 +55,7 @@ namespace SariDolmus
         /// <summary>G key: next fixed level (leaves the automatic mode), saved.</summary>
         public static void Cycle(Camera cam, MotionBlur blur, FilmGrain grain)
         {
-            Current = (Level)(((int)Current + 1) % 3);
+            Current = (Level)(((int)Current + 1) % 3); boost = 0;
             GameSettings.Quality = ModeForLevel(Current);
             Apply(cam, blur, grain);
             Hud.Toast("Kalite: " + Name, urgent: true);
@@ -60,6 +64,7 @@ namespace SariDolmus
         /// <summary>Settings menu: 0 Otomatik, 1 Yüksek, 2 Orta, 3 Düşük.</summary>
         public static void SetMode(int mode)
         {
+            boost = 0;
             GameSettings.Quality = mode;
             Current = LevelForMode(mode);
             Settle();
@@ -77,7 +82,7 @@ namespace SariDolmus
         const float WindowS = 4f, LowFps = 42f, SettleS = 10f;
         const int SlowWindows = 3;
         static int frames, slowRun; static float sum, settle = SettleS, calm, climbWait = 20f, sinceClimb = 999f;
-        static double workSum; static int workN;
+        static double workSum, gpuSum; static int workN;
         static readonly float[] lastFps = new float[SlowWindows];
         static readonly FrameTiming[] timing = new FrameTiming[1];
         /// <summary>Tests: the last finished window (fps, work ms; -1 = no frame timing).</summary>
@@ -85,14 +90,14 @@ namespace SariDolmus
         public static int AutoChanges;
 
         /// <summary>Start counting again after a pause, a level change or the scene start.</summary>
-        static void Settle() { settle = SettleS; frames = 0; sum = 0; workSum = 0; workN = 0; slowRun = 0; calm = 0; }
+        static void Settle() { settle = SettleS; frames = 0; sum = 0; workSum = 0; gpuSum = 0; workN = 0; slowRun = 0; calm = 0; boostCalm = 0; }
 
         /// <summary>Called every frame by Game (real time). Averages 4 s windows; ignores frozen menus.</summary>
         public static void Tick(float unscaledDt, bool running)
         {
             // window resized / fullscreen toggled: the pixel budget gives a different render scale
             if (asset != null && (Screen.width != shownW || Screen.height != shownH)) Apply(lastCam, lastBlur, lastGrain);
-            if (!Auto) return;
+            if (!Auto && !BoostAllowed) return;
             if (!running || unscaledDt <= 0) { Settle(); return; }   // start screen, pause, map, shop, game over
             if (unscaledDt > .5f) return;                              // a one-off hitch (loading, alt-tab)
             sinceClimb += unscaledDt;
@@ -106,13 +111,16 @@ namespace SariDolmus
                     var t = timing[0];
                     double main = System.Math.Max(0, t.cpuMainThreadFrameTime - t.cpuMainThreadPresentWaitTime);
                     workSum += System.Math.Max(t.gpuFrameTime, System.Math.Max(main, t.cpuRenderThreadFrameTime));
+                    gpuSum += t.gpuFrameTime;
                     workN++;
                 }
             }
             if (sum < WindowS) return;
-            float fps = frames / sum, work = workN > frames / 2 ? (float)(workSum / workN) : -1f;
-            frames = 0; sum = 0; workSum = 0; workN = 0;
+            float fps = frames / sum, work = workN > frames / 2 ? (float)(workSum / workN) : -1f, gpu = workN > frames / 2 ? (float)(gpuSum / workN) : -1f;
+            frames = 0; sum = 0; workSum = 0; gpuSum = 0; workN = 0;
             LastWindowFps = fps; LastWindowWorkMs = work;
+            if (Boost(fps, gpu)) return;   // the sharper-Yüksek step changed (settles)
+            if (!Auto) return;
             for (int i = SlowWindows - 1; i > 0; i--) lastFps[i] = lastFps[i - 1];
             lastFps[0] = fps;
 
@@ -124,6 +132,7 @@ namespace SariDolmus
                 calm = 0;
                 if (++slowRun >= SlowWindows && Current != Level.Dusuk)
                 {
+                    boost = 0;
                     if (sinceClimb < 60f) climbWait = Mathf.Min(240f, climbWait * 2);   // it was too optimistic
                     Change(-1, $"{lastFps[2]:F0}, {lastFps[1]:F0}, {lastFps[0]:F0} fps" + (work >= 0 ? $", work {work:F1} ms" : ""));
                 }
@@ -160,7 +169,7 @@ namespace SariDolmus
                 }
                 // pixel budget: a high-resolution laptop screen (2880×1659 = 4.8 MP on an integrated GPU) rendered
                 // at .77 was 3.7× the pixels of 720p. Cap the internal resolution per level; STP upscales to the screen.
-                float budget = Current == Level.Dusuk ? 1280 * 720 : Current == Level.Orta ? 1600 * 900 : 1920 * 1080 * HighBudgetMul;
+                float budget = Current == Level.Dusuk ? 1280 * 720 : Current == Level.Orta ? 1600 * 900 : 1920 * 1080 * HighBudgetMul * BoostSteps[boost];
                 float px = Mathf.Max(1, Screen.width * Screen.height);
                 asset.renderScale = Mathf.Clamp(Mathf.Min(asset.renderScale, Mathf.Sqrt(budget / px)), .4f, 1f);
                 shownW = Screen.width; shownH = Screen.height;
@@ -172,7 +181,9 @@ namespace SariDolmus
             if (cam != null)
             {
                 var d = new float[32];
-                d[MeshBatch.DetailLayer] = Current == Level.Dusuk ? 45f : Current == Level.Orta ? 80f : 140f;
+                // Yüksek: 0 = the far plane (FarCull removes what the fog hides). The old 140 m was never in effect while the
+                // GPU Resident Drawer was on, and it visibly dropped the parked cars beyond it (2026-12-07)
+                d[MeshBatch.DetailLayer] = Current == Level.Dusuk ? 45f : Current == Level.Orta ? 80f : 0f;
                 cam.layerCullDistances = d;   // (layerCullSpherical is built-in-renderer only; URP uses planar distances)
                 cam.farClipPlane = Current == Level.Dusuk ? 260f : Current == Level.Orta ? 400f : 600f;
                 // fog distance itself is driven by Atmosphere (weather), clamped to this far plane there
@@ -181,6 +192,42 @@ namespace SariDolmus
             if (grain != null) grain.active = Current == Level.Yuksek;
             // alpha-clipped leaf shadows are costly (≈17 % of GPU time on Düşük in the same A/B): trees stop casting there
             Atmosphere.Current?.SetTreeShadows(Current != Level.Dusuk);
+        }
+
+        // ---------- sharper Yüksek where the GPU has room ----------
+        // Yüksek's pixel budget (≈1920×1080, STP up to the screen) was set for integrated GPUs. A strong GPU gets a
+        // larger internal resolution, one step at a time: up when two 4 s windows in a row run at > 50 fps and the
+        // GPU time scaled to the next step's pixels stays under 11 ms (room for the heavier views at 60 fps), down at
+        // once when a window's GPU time passes 14.5 ms (before the automatic mode would drop the level); after a
+        // step down, no step up for 60 s. Every change is written to Player.log. Not in tests (comparable telemetry)
+        // unless -sdBoost. Steps multiply the 1920×1080 budget (capped by the screen).
+        static readonly float[] BoostSteps = { 1f, 1.35f, 1.8f, 2.4f, 3.2f };
+        const float BoostUpMs = 11f, BoostDownMs = 14.5f;
+        static int boost; static float boostCalm, boostBlock;
+        static readonly bool testBoost = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdBoost") >= 0;
+        static bool BoostAllowed => Current == Level.Yuksek && (!GameSettings.IsTest || testBoost);
+        /// <summary>Tests / log: the current step (0 = the plain Yüksek budget).</summary>
+        public static int BoostStep => boost;
+        static float BoostPixels(int b) => Mathf.Min(Screen.width * (float)Screen.height, 1920f * 1080f * HighBudgetMul * BoostSteps[b]);
+
+        static bool Boost(float fps, float gpu)
+        {
+            boostBlock -= WindowS;
+            if (!BoostAllowed || gpu <= 0) { boostCalm = 0; return false; }
+            int to = boost;
+            if (gpu > BoostDownMs && boost > 0) { to = boost - 1; boostBlock = 60f; }
+            else if (boost + 1 < BoostSteps.Length && BoostPixels(boost + 1) > BoostPixels(boost) * 1.05f
+                     && fps > 50f && gpu * BoostPixels(boost + 1) / BoostPixels(boost) < BoostUpMs)
+            {
+                boostCalm += WindowS;
+                if (boostCalm >= 2 * WindowS && boostBlock <= 0) to = boost + 1;
+            }
+            else boostCalm = 0;
+            if (to == boost) return false;
+            int from = boost; boost = to;
+            Apply(lastCam, lastBlur, lastGrain);   // also settles
+            Debug.Log($"[SariDolmus] quality boost: step {from} -> {to} (GPU {gpu:F1} ms, {fps:F0} fps; render scale {RenderScale:F2}, {Mathf.RoundToInt(Screen.width * RenderScale)}x{Mathf.RoundToInt(Screen.height * RenderScale)})");
+            return true;
         }
 
         static int shownW, shownH;
@@ -220,8 +267,28 @@ namespace SariDolmus
                 catch (System.Exception e) { Debug.LogWarning("[SariDolmus] SSAO lookup: " + e.Message); }
             }
             if (ssao == null) return;
-            ssao.SetActive(l != Level.Dusuk);
+            ssaoWanted = l != Level.Dusuk;
+            ssao.SetActive(ssaoWanted);
             if (ssaoDownsample != null) ssaoDownsample.SetValue(ssaoSettings, l != Level.Yuksek);   // the settings object is a class: no write-back
+        }
+
+        /// <summary>Tests (PerfBench): SSAO on/off and half / full resolution without changing the level.</summary>
+        public static void TestSsao(bool on) { ssaoWanted = on; if (ssao != null) ssao.SetActive(on); }
+        static bool ssaoWanted = true;
+        /// <summary>The minimap camera renders without SSAO (Hud, around its own render): the renderer feature is
+        /// shared by all cameras of the renderer, so it is switched off for that camera and back on after.</summary>
+        public static void SuspendSsao(bool suspend) { if (ssao != null) ssao.SetActive(!suspend && ssaoWanted); }
+        public static void TestSsaoDownsample(bool half) { if (ssaoDownsample != null) ssaoDownsample.SetValue(ssaoSettings, half); }
+        /// <summary>Tests: read / write one SSAO setting by field name (enums as int), e.g. "Source", "BlurQuality".</summary>
+        public static int TestSsaoGet(string field)
+        {
+            var f = ssaoSettings?.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            return f == null ? -1 : System.Convert.ToInt32(f.GetValue(ssaoSettings));
+        }
+        public static void TestSsaoSet(string field, int value)
+        {
+            var f = ssaoSettings?.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (f != null) f.SetValue(ssaoSettings, f.FieldType.IsEnum ? System.Enum.ToObject(f.FieldType, value) : System.Convert.ChangeType(value, f.FieldType));
         }
 
         static void Restore()

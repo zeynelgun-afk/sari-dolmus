@@ -105,6 +105,112 @@ Sonradan eklenenler (0.5.0):
 Eksikler:
 - Kaldırım şeritleri bina tabanlarının altından geçebiliyor; duvar örtüyor, yayalar etkilenmiyor.
 
+## Tam mahalle (hazırlık, 2026-12-06)
+Amaç: haritayı 1 km²'lik çekirdekten mahallenin tamamına büyütmek. Yalnız veri hazırlandı; oyun (`Assets/`) değişmedi, Unity'de denenmedi.
+
+**Dönüştürücü:** `tools/osm_convert.py` (Python 3, yalnız standart kütüphane), `.ps1`'in birebir karşılığı.
+- Aynı girdiyle aynı baytları yazar: `--in data/osm/huzurevleri_1km.osm.json --half 500` çıktısı bugünkü `Huzurevleri.json` ile bayt bayt aynı (sha256 6a5e13ab…). 600 m'lik ham veri de belgedeki 172 binayı veriyor.
+- Bunun için PowerShell 5.1'in davranışını taklit eder: enlem/boylam `decimal` okunur, koordinat iki basamağa yuvarlanıp "550.60" biçiminde yazılır; alan köşeleri `double` olur ("244.4", "540"); etiket karşılaştırmaları büyük/küçük harf duyarsız.
+- Yeni seçenek `--boundary <geojson> --buffer <m>`: kare yerine sınır poligonuna göre keser. Kare moddaki paylar (yollar +60 m, alan merkezleri +40 m, bina ve noktalar 0) poligon + buffer'dan ölçülür. Çıktıya `boundary` (x,z düz liste) ve `buffer` eklenir. `JsonUtility` tanımadığı alanları atladığı için mevcut yükleyiciyi bozmaması gerekir (Unity'de denenmedi).
+
+**Kaynak:** Overpass, maps.mail.ru aynası (overpass-api.de o an 502 verdi), veri tarihi 2026-12-06T20:15Z. İki istek:
+- sınır: `rel(13103840); out geom;` → `data/osm/huzurevleri_sinir.osm.json` (ham), `data/osm/huzurevleri_sinir.geojson` (138 köşeli halka)
+- içerik: `data/osm/huzurevleri_tam.overpassql` → `data/osm/huzurevleri_tam.osm.json` (7,2 MB; 48.356 düğüm, 8.335 yol, 20 ilişki; bayt olarak kaydedildi, adlar doğru UTF-8)
+- İndirme kutusu: sınırın kutusu + 150 m.
+
+**Dönüştürme:**
+`python3 tools/osm_convert.py --in data/osm/huzurevleri_tam.osm.json --boundary data/osm/huzurevleri_sinir.geojson --buffer 50 --lat0 37.0411119 --lon0 35.2812096 --name HuzurevleriTam --out data/osm/HuzurevleriTam.json`
+- Buffer 50 m. Sınır çoğu yerde bulvarların ortasından geçiyor; 50 m, karşı kaldırımdaki ilk bina sırasını da alıyor. Yollar sınırın 110 m dışına kadar uzuyor.
+- Orijin sınır kutusunun ortası (37.0411119 K, 35.2812096 D). Sınır x −911…+911, z −1539…+1539 m; `half` = 1590 (poligon + buffer'ı içine alan kare).
+- Eski çekirdeğin orijini yeni koordinatlarda (−203,8; −327,9). Eski 1 km'lik kare x −704…+296, z −828…+172 aralığında.
+- İzdüşüm yine eşdikdörtgen. 3 km'de kuzey ve güney uçlarında hata 0,2 m'nin altında.
+- Genel görünüm: `data/osm/HuzurevleriTam_genel.png`.
+
+**Sayılar (dönüştürülmüş JSON; tam mahallede sınır + 50 m, yollar + 110 m):**
+
+| | eski 1 km | tam mahalle |
+|---|---|---|
+| alan | 1,0 km² kare | poligon 2,94 km² (buffer'lı ~3,35) |
+| araç yolu (way) | 198 | 701 |
+| araç yolu uzunluğu | 25,6 km | 96,2 km |
+| kavşak düğümü (≥3 kol) | 190 | 716 |
+| bina | 408 (kat bilgili 1) | 1.214 (kat bilgili 6) |
+| yaya yolu (footway/steps/path, ham) | — | 998 parça, 63,6 km (oyunda kullanılmıyor) |
+| trafik ışığı düğümü | 14 | 70 |
+| yaya geçidi düğümü | 127 | 675 |
+| otobüs durağı | 10 | 56 (45'i adlı) |
+| dükkân/amenity noktası | 27 | 94 (27 eczane, 19 süpermarket, 14 bakkal…) |
+| alan (park/çim/otopark…) | 79 | 247 (57 park, 138 çim, 30 otopark) |
+| ağaç | 33 | 328 |
+| sokak lambası | 0 | 0 (OSM'de yok) |
+
+Yol türleri (tam): residential 396, secondary 117, primary 104, unclassified 22, secondary_link 21, primary_link 17, motorway_link 12, tertiary 5, trunk 4, motorway 2, living_street 1.
+
+**Gerçek hatlar (OSM route ilişkileri, poligon içindeki uzunluk):**
+- Otobüs:
+  - 7/C (Özel Halk Otobüsü): 5,1 km; İsmet Atlı Cd. ve 771xx sokakları
+  - 151: 4,4 km
+  - 172: 4,1 km
+  - 153 (Şambayadı–Balcalı): 3,4 km; 80. Yıl Cd., İsmet Atlı Cd., Türkmenbaşı Blv.
+  - 144F: 3,3 km
+  - 142: 1,7 km
+  - 154F/B, 144B, 114F: ~0,8 km, Turgut Özal ve Süleyman Demirel bulvarlarında
+  - 157: 0,4 km
+- Dolmuş (`share_taxi`): OSM'de yalnız "5 Numara: Regülatör Köprü => M1 AVM" var, mahalleye 190 m giriyor (Mavi Bulvar).
+- İTİMAT 4 OSM'de yok; o hat bilgisi yukarıdaki Moovit kaynaklarından.
+
+**Bilinen sorunlar (üreticiye iş yükü sırasıyla):**
+1. **Katlı kesişmeler:** güneyde Adana–Silifke Otoyolu (O-51, motorway, poligon içinde ~2,9 km) ve iki büyük kavşağı (Türkmenbaşı, Alparslan Türkeş) var.
+   - Köprüler: Alparslan Türkeş Bulvarı trunk köprüsü (~0,5 km × 2), Türkmenbaşı Blv. köprüleri.
+   - Alt geçitler: Türkmenbaşı Blv. ve iki secondary alt geçit (`tunnel=yes`, `layer=-1`).
+   - Yaya köprüleri ve alt geçitleri de var.
+   - Dönüştürücü ve `RoadNet` her şeyi zemin düzleminde çiziyor. Paylaşılan düğüm yoksa kesişen yollar birbirinin içinden geçiyor.
+   - En basit çözüm: otoyolu ve rampalarını dışarıda bırakmak (otoyolun güneyi ayrı bir parça gibi). Aksi halde köprü yüksekliği ve rampa gerekir.
+2. **Kare varsayımı:**
+   - `half` her yerde kare kabul ediliyor:
+     - `RoadNet` harita kenarı düğümünü `|x|,|z| > half+20` ile buluyor
+     - `ConnectDeadEnds` ve `OsmCity` dönüş cepleri `half-5` kullanıyor
+     - çevre duvarları `half+45`'te
+     - zemin ve yansıma probu `half` ile ölçekleniyor
+     - araç/yaya sayısı `half/300`'e bağlı, en çok 2 katı
+     - harita kamerası da `half`'e göre
+   - Harita 1,8 × 3,1 km; `half` = 1590 olunca doğu–batı kenarındaki yollar kenar sayılmaz. Trafik oradan geri dönemez; duvarlar ±1635 m'de olduğu için doğu ve batıda ~700 m'lik boş şerit oynanabilir alanda kalır.
+   - `boundary` alanı bunun için konuldu; yükleyicinin onu okuması gerekir.
+3. **Ölçek ve performans:**
+   - Mevcut haritanın 3–4 katı: bina 3×, yol 3,8×, park etmiş araç kabaca 4.400–4.900 (1 km'de ~1.290; yol uzunluğuyla orantılı tahmin).
+   - Tek parça bake ve tek sahne yerine bölge bölge yükleme ya da uzak mesafede sadeleştirme gerekebilir.
+   - Işık bake süresi (1 km'de ~22 dk) de alanla büyür.
+4. **Çift yönlü bulvarlar:**
+   - Ana caddelerin çoğu iki ayrı tek yönlü yol: 80. Yıl, İsmet Atlı, Kasım Ener, Turgut Özal, Türkmenbaşı, Alparslan Türkeş, Süleyman Demirel, Suna Kan, Mavi Bulvar…
+   - Mevcut kod bunu 1 km'de taşıyor ama orta refüj ve sola dönüş geçişleri büyük ölçekte daha sık.
+5. **Göbekli kavşaklar:** 26 `junction=roundabout` parçası var (Turgut Özal, Alparslan Türkeş, Türkmenbaşı, 80. Yıl üzerinde). Dönüştürücü bunları tek yön yapıyor; göbek içi geçiş ve yol verme kuralı yok.
+6. **Metro:**
+   - Adana metrosu mahalleden geçiyor: 3 istasyon, 3 metro girişi.
+   - Bir bölümü tünelde (`layer=-1`), bir bölümü viyadükte (`layer=1/2`). ~1,3 km'lik kısmı etiketsiz, yani zeminde görünüyor.
+   - Dönüştürücü raylarla ilgilenmiyor. Haritada `train_station` binaları var (eski 1 km'de 1, tamda 3).
+   - Önerilen Turgut Özal–Şehir Hastanesi tramvay hattı `railway=proposed`.
+7. **Su:**
+   - Güneyde "Sulama Kanalı" (açık kanal, `waterway=river`), parklarda havuzlar var; dönüştürücü suyu hiç almıyor.
+   - Kanalı geçen yollarda köprü etiketi yok; kanal bazı yerlerde `culvert`.
+8. **Büyük alanlar:**
+   - 6,2 ha inşaat alanı (`landuse=construction`)
+   - 2 mezarlık (2,0 ha ve 0,5 ha)
+   - 1,3 ha tarla
+   - Gündoğdu Koleji (1,0 ha), 2 lise
+   - semt pazarı (`amenity=marketplace`, 0,66 ha; dönüştürücü almıyor)
+   - Karayolları ağaçlandırma alanı (`landuse=forest`, 0,75 ha; dönüştürücü almıyor)
+   - Hastane yok.
+9. **Eksik veri:**
+   - Binaların %99,5'inde kat bilgisi yok (1.214'ten 6'sında var); kat sayısı yine `Hash` ile seçilecek.
+   - Otoyolun güneyinde sokak ağı var ama bina tabanları çok seyrek (OSM'de çizilmemiş). Orası boş görünür.
+   - Araç yolu uzunluğunun %21'i adsız (20,2 km; eski 1 km'de %15); durak adları bu yüzden bazen boş kalır.
+   - Sokak lambası OSM'de hiç yok.
+10. **Dönüştürücünün atladıkları:**
+    - 31 `service` yolu (site içi, otopark koridoru)
+    - ilişki (multipolygon) olarak çizilmiş 1 cami, 1 park, 1 sosyal tesis
+    - `natural=water`, `landuse=forest`, `amenity=marketplace` alanları
+    - 4 `bench` ve 1 `fountain`, `shops` listesine dükkân gibi giriyor (eskisinde de öyle)
+
 ## Aşamalar
 1. veri + dönüştürücü
 2. yollar ve binalar (bake'siz)

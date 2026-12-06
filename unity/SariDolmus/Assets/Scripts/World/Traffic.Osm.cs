@@ -421,6 +421,7 @@ namespace SariDolmus
             }
             else p = LanePoint(net.Edges[c.edge], c.dir, c.lane, c.s, out t);
             c.x = p.x; c.z = p.y; c.h = Mathf.Atan2(t.x, t.y);
+            if (FarCull.CanSkip(c.x, 1f, c.z, 3f, c.g.GetHashCode())) return;   // fully fogged: the transform may wait (≤ 8 frames)
             c.g.transform.SetPositionAndRotation(new Vector3(c.x, .02f, c.z), Quaternion.Euler(0, c.h * Mathf.Rad2Deg, 0));
         }
 

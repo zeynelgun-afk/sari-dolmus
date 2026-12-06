@@ -11,8 +11,9 @@ namespace SariDolmus
     /// - geranium pots hanging on balcony rails
     /// Choices come from MatLib.Hash, never Rng. Small parts are merged per material on the detail layer (culled
     /// at a distance by QualityMenu) and cast no shadows; the sign text is TextMesh on the detail layer too.
-    /// Round parts use Person.LowSphere: Unity's sphere (515 vertices) × thousands of flowers cost ~2 ms and
-    /// ~200 MB of GPU memory in the first version.
+    /// Round parts use Person.LowSphere (dishes) and the coarser Person.Sphere10 / Sphere8 (leaf clumps, 8.5 cm
+    /// flowers): Unity's sphere (515 vertices) × thousands of flowers cost ~2 ms and ~200 MB of GPU memory in the
+    /// first version; the 117-vertex sphere on every flower still made FacadeLife 4.4 M vertices (2026-12-06).
     /// </summary>
     public class FacadeLife : MonoBehaviour
     {
@@ -109,9 +110,9 @@ namespace SariDolmus
                         float u = (k - (np - 1) / 2f) * Mathf.Min(.5f, b.width / (np + 1));
                         var p = b.pos + up * .98f + t * u + n * .16f;
                         batch.Box(p, b.rot, new Vector3(.34f, .2f, .2f), pot, false, true);
-                        batch.Add(sphere, p + up * .17f, b.rot, new Vector3(.36f, .2f, .22f), leaf, false, true);
+                        batch.Add(Person.Sphere10, p + up * .17f, b.rot, new Vector3(.36f, .2f, .22f), leaf, false, true);
                         for (int f = 0; f < 3; f++)
-                            batch.Add(sphere, p + up * (.26f + H(50 + k * 3 + f) * .06f) + t * ((f - 1) * .1f), b.rot, Vector3.one * .085f, H(60 + k) < .6f ? bloomA : bloomB, false, true);
+                            batch.Add(Person.Sphere8, p + up * (.26f + H(50 + k * 3 + f) * .06f) + t * ((f - 1) * .1f), b.rot, Vector3.one * .085f, H(60 + k) < .6f ? bloomA : bloomB, false, true);
                     }
                     Pots += np;
                 }

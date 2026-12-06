@@ -86,10 +86,15 @@ namespace SariDolmus
         public static Mesh LowSphere => lowSphere != null ? lowSphere : (lowSphere = Ellipsoid("PersonSphere", 0));
         static Mesh LowCapsule => lowCapsule != null ? lowCapsule : (lowCapsule = Ellipsoid("PersonCapsule", .5f));
 
+        static Mesh sphere8, sphere10;
+        /// <summary>Coarser unit spheres for parts a few centimetres to a few decimetres across that are only ever seen
+        /// from metres away (FacadeLife geraniums: 8 × 5 = 54 vertices, leaf clumps: 10 × 6 = 77; LowSphere has 117).</summary>
+        public static Mesh Sphere8 => sphere8 != null ? sphere8 : (sphere8 = Ellipsoid("Sphere8", 0, 8, 5));
+        public static Mesh Sphere10 => sphere10 != null ? sphere10 : (sphere10 = Ellipsoid("Sphere10", 0, 10, 6));
+
         /// <summary>UV sphere of radius 0.5 (12 × 8); with `stretch` the hemispheres move apart like Unity's capsule (height 2).</summary>
-        static Mesh Ellipsoid(string name, float stretch)
+        static Mesh Ellipsoid(string name, float stretch, int seg = 12, int rings = 8)
         {
-            const int seg = 12, rings = 8;
             var v = new Vector3[(seg + 1) * (rings + 1)]; var n = new Vector3[v.Length]; var uv = new Vector2[v.Length];
             for (int r = 0; r <= rings; r++)
             {

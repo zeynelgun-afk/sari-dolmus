@@ -31,6 +31,7 @@ namespace SariDolmus.EditorTools
 
         static void Run(BuildTarget target, string exeName, string defaultDir)
         {
+            RenderSetup.Apply();   // batch builds: the delayCall that applies it on domain load may not have run yet
             string repo = Path.GetFullPath(Path.Combine(Application.dataPath, "../../.."));
             // the project usually builds from its mirror copy (%TEMP%), so the real repo path comes from outside:
             // SD_BUILD_OUT (set by tools/release.ps1 / the caller) or -sdBuildOut <dir>

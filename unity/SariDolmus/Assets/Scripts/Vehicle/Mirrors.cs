@@ -26,6 +26,8 @@ namespace SariDolmus
         public static bool Enabled = true;
         /// <summary>Tests: mirror renders so far.</summary>
         public static int Renders;
+        /// <summary>Render the mirrors without SSAO (the renderer feature is shared with the main camera).</summary>
+        public static bool NoSsao;
 
         sealed class Glass
         {
@@ -153,7 +155,9 @@ namespace SariDolmus
             cam.nearClipPlane = .05f;
             cam.farClipPlane = shadows ? 35f : 140f;
             cam.cullingMask = ~((1 << 30) | (1 << 31));   // shop showroom, GPS overlay
-            var cull = new float[32]; cull[MeshBatch.DetailLayer] = 35f;
+            // no shorter detail distance of its own: with the GPU Resident Drawer (until 2026-12-07) it was ignored and
+            // the mirrors always showed the detail out to their far plane; keep that look
+            var cull = new float[32];
             cam.layerCullDistances = cull;
             cam.allowMSAA = false; cam.allowHDR = true; cam.useOcclusionCulling = false;
             cam.clearFlags = CameraClearFlags.Skybox;
@@ -224,7 +228,9 @@ namespace SariDolmus
             g.lastFrame = Time.frameCount;
             request.destination = g.rt;
             if (!RenderPipeline.SupportsRenderRequest(g.cam, request)) return;
+            if (NoSsao) QualityMenu.SuspendSsao(true);
             RenderPipeline.SubmitRenderRequest(g.cam, request);
+            if (NoSsao) QualityMenu.SuspendSsao(false);
             Renders++;
         }
 

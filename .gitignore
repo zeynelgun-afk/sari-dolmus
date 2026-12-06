@@ -27,3 +27,6 @@ blender/out/
 
 node_modules/
 .claude/settings.local.json
+
+# downloaded CC0 packs before conversion (docs/HAZIR_MODELLER.md lists sources and licences)
+assets-staging/
