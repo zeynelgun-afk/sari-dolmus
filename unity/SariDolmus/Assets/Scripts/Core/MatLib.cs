@@ -59,6 +59,20 @@ namespace SariDolmus
             return m;
         }
 
+        /// <summary>
+        /// Opaque "screen" showing a texture at its own brightness (mirror glass with a camera's HDR render texture):
+        /// black Lit with the texture as emission map. Lit + _EMISSION (instanced) is a variant the player already
+        /// ships (indicator lamps, shader keep list); URP/Unlit may not be in the build at all.
+        /// </summary>
+        public static Material Screen(Texture tex, float gain)
+        {
+            var m = Make(Color.black, 0f);
+            m.EnableKeyword("_EMISSION");
+            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Color.white * gain);
+            if (m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", tex);
+            return m;
+        }
+
         public static void SetColor(Material m, Color c)
         {
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);

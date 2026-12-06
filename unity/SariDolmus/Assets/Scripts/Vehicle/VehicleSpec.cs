@@ -33,6 +33,13 @@ namespace SariDolmus
         public Vector3 IndFront, IndFrontSize, IndSide, IndSideSize, IndRear, IndRearSize, Headlight;
         public float GaugeMaxKmh, GaugeMaxRpm;
         public Color FactoryPaint;
+        // mirrors (Vehicle/Mirrors.cs): glass centre (y from the road) and glass size (w, h) of the interior rear-view
+        // mirror and of the right outside mirror (behind the model's "Mirror" head; the left one is mirrored). The
+        // glass is angled towards Eye_Driver. The interior mirror hangs on an arm from MirrorCentreMount (the model's
+        // "RearViewMirror" box under the roof, covered by a mount block): ahead of the driver and only ~12–18° up, in
+        // the normal driving view (on the box itself it was 51° right / 39° up, off screen, 2026-12-06).
+        // MirrorSideSkirt: the outside mirror's housing reaches this far below the glass (covers the model's head).
+        public Vector3 MirrorCentre, MirrorCentreMount, MirrorSide; public Vector2 MirrorCentreSize, MirrorSideSize; public float MirrorSideSkirt;
 
         public static readonly VehicleSpec J10 = new VehicleSpec
         {
@@ -55,6 +62,14 @@ namespace SariDolmus
             Headlight = new Vector3(.68f, 1.05f, 3.2f),
             GaugeMaxKmh = 200f, GaugeMaxRpm = 5000f,
             FactoryPaint = MatLib.Hex(0xf2f2ef),
+            // make_dolmus.py: RearViewMirror box (0, 2.48, 1.56 + CAB_DZ 0.45) 0.28 × 0.08 × 0.02; Mirror head
+            // (±1.24, 1.7, 2.72) 0.08 × 0.5 × 0.22 with the chrome MirrorGlass fin (y 1.48–1.92) reaching back to z 2.515.
+            // The glass sits in the head's upper part: at y 1.70 the cab door hid the right mirror from the driver's
+            // eye (sight line meets the door at y ≈ 1.73, window sill 1.72); the housing skirt covers the rest of the fin.
+            // The interior glass hangs 0.4 m ahead of the box, low enough that the nazar boncuğu hanging from the box
+            // (y 2.22–2.29 at z 2.01) stays out of its picture (its view runs back at y ≈ 2.14 there).
+            MirrorCentre = new Vector3(0, 2.16f, 2.42f), MirrorCentreMount = new Vector3(0, 2.48f, 2.01f), MirrorCentreSize = new Vector2(.30f, .085f),
+            MirrorSide = new Vector3(1.24f, 1.84f, 2.48f), MirrorSideSize = new Vector2(.22f, .33f), MirrorSideSkirt = .2f,
         };
 
         // e-JEST: single reduction so that the 8000 rpm motor limit is the 70 km/h top speed:
@@ -82,6 +97,10 @@ namespace SariDolmus
             Headlight = new Vector3(.72f, 1.02f, 2.95f),
             GaugeMaxKmh = 100f, GaugeMaxRpm = 8000f,
             FactoryPaint = MatLib.Hex(0x2f6fc4),
+            // make_ejest.py: RearViewMirror box (0, 2.40, ws_outer_z(2.4) - 0.2 = 2.315) 0.3 × 0.08 × 0.02; Mirror head
+            // (±1.27, 1.95, 2.66) 0.06 × 0.34 × 0.2 (no glass part in the model)
+            MirrorCentre = new Vector3(0, 2.17f, 2.30f), MirrorCentreMount = new Vector3(0, 2.40f, 2.315f), MirrorCentreSize = new Vector2(.30f, .085f),
+            MirrorSide = new Vector3(1.27f, 1.95f, 2.52f), MirrorSideSize = new Vector2(.20f, .30f),
         };
 
         public static readonly VehicleSpec[] All = { J10, EJest };

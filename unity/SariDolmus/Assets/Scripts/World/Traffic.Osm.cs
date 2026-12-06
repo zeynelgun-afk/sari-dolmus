@@ -440,7 +440,7 @@ namespace SariDolmus
                     if (OsmState(sl.g, sl.t) == 2)
                     {
                         RedLightFines++;
-                        Hud.Toast("Kırmızı ışıkta geçtin! −50 TL");
+                        Hud.Toast("Kırmızı ışıkta geçtin! −50 TL", urgent: true);
                         osmRedCooldown = 120;
                     }
                     return;

@@ -424,7 +424,7 @@ namespace SariDolmus
             if (Signals[a, b].State(axis, simTime) == 2)
             {
                 RedLightFines++;
-                Hud.Toast("Kırmızı ışıkta geçtin! −50 TL");
+                Hud.Toast("Kırmızı ışıkta geçtin! −50 TL", urgent: true);
                 redRunCooldownFrames = 60;
             }
         }

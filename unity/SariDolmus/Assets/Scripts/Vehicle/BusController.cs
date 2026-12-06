@@ -296,7 +296,7 @@ namespace SariDolmus
             float rel = c.relativeVelocity.magnitude;
             var tag = c.collider.GetComponentInParent<TrafficCarRef>();
             if (tag != null) { tag.car.stun = 1.5f; tag.car.v = 0; }
-            if (rel > 6) { Hud.Toast("Dikkat! Çarptın."); LastImpact = rel; }
+            if (rel > 6) { Hud.Toast("Dikkat! Çarptın.", urgent: true); LastImpact = rel; }
         }
     }
 

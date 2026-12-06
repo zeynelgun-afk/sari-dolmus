@@ -114,6 +114,7 @@ namespace SariDolmus
                 float hw = e.width / 2;
                 var sign = p + r * (hw + 1.4f); var bus = p + r * e.KerbStop;
                 if (city != null && city.InsideBuildingPad(sign, 1f)) return;
+                if (city != null && city.OnAsphalt(sign, .5f)) return;   // that sidewalk is cut by another street (shallow merge, junction)
                 foreach (var o in Stops) if (new Vector2(o.sx - sign.x, o.sz - sign.y).sqrMagnitude < 30 * 30) return;
                 Stops.Add(new Stop { sx = sign.x, sz = sign.y, px = bus.x, pz = bus.y, fx = -r.x, fz = -r.y, name = string.IsNullOrEmpty(e.name) ? null : e.name });
                 if (e.Major) lineStops.Add(Stops[Stops.Count - 1]);   // the line runs along the main roads

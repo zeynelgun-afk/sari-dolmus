@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.6.1";
+        public const string Current = "0.7.0";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }
@@ -52,7 +52,8 @@ namespace SariDolmus
         public static float PhaseSeconds => Speed == 0 ? 420f : Speed == 2 ? 75f : 180f;
 
         /// <summary>AutoShot runs must not depend on (or change) the player's settings.</summary>
-        static readonly bool Test = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdShots") >= 0;
+        static readonly bool Test = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdShots") >= 0
+                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweep") >= 0;   // map sweep (AutoShot)
         // read every frame (Atmosphere.AutoTick): cached, PlayerPrefs only on first read and on change (no per-frame garbage)
         static readonly System.Collections.Generic.Dictionary<string, int> cache = new System.Collections.Generic.Dictionary<string, int>();
         static int Get(string k, int def)

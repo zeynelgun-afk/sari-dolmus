@@ -22,6 +22,7 @@ namespace SariDolmus
         public const string OsmScene = "Huzurevleri", OsmStartRoad = "80. Yıl Caddesi";
         public OsmCity osmCity;
         public Windscreen windscreen;
+        public Mirrors mirrors;
         public TurnSignals signals;
         public MapRoute mapRoute;   // real map only
         public FacadeLife facadeLife;
@@ -68,7 +69,7 @@ namespace SariDolmus
         /// <summary>Reload the scene: rebuilds everything from scratch (statics are reset in Awake).</summary>
         public void Restart()
         {
-            Time.timeScale = 1; AudioListener.pause = false; Inp.Auto = default;
+            Time.timeScale = 1; AudioListener.pause = false; VoiceChat.ResetDuck(); Inp.Auto = default;
             var s = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             UnityEngine.SceneManagement.SceneManager.LoadScene(s.name);
         }
@@ -76,7 +77,7 @@ namespace SariDolmus
         /// <summary>Settings → Harita: load the chosen map's scene (Spawn builds the game there).</summary>
         public void LoadMap()
         {
-            Time.timeScale = 1; AudioListener.pause = false; Inp.Auto = default;
+            Time.timeScale = 1; AudioListener.pause = false; VoiceChat.ResetDuck(); Inp.Auto = default;
             UnityEngine.SceneManagement.SceneManager.LoadScene(GameSettings.MapScene);
         }
 
@@ -110,6 +111,7 @@ namespace SariDolmus
         void Awake()
         {
             Rng.Reset(); StopModel.StopColliders = 0;
+            AudioListener.volume = 1f;   // static across scene loads: never start ducked (VoiceChat)
             Traffic.RedLightFines = 0;
             QualityMenu.Init();
             // 60 fps with vsync: drawing faster than the display only burns CPU/GPU (and battery)
@@ -200,6 +202,7 @@ namespace SariDolmus
             atmosphere = gameObject.AddComponent<Atmosphere>();
             atmosphere.Init(this, sun, postProfile);
             if (bus.model.body != null) { windscreen = bus.model.gameObject.AddComponent<Windscreen>(); windscreen.Init(bus.model, bus); }   // rain + wipers
+            mirrors = Mirrors.Create(this, cam);   // working rear-view and side mirrors (driver's seat only)
 
             // shop after bus/mission/audio: loads the save (wallet, upgrades) and applies it
             shop = gameObject.AddComponent<Shop>();
@@ -420,6 +423,7 @@ namespace SariDolmus
             if (!Started) return;
             Paused = v; bus.InputEnabled = !v && !MapOpen;
             AudioListener.pause = v;
+            VoiceChat.ResetDuck();   // full volume in the menu; VoiceChat ducks again after resuming if someone talks
         }
 
         /// <summary>
@@ -460,7 +464,7 @@ namespace SariDolmus
                 if (Inp.AssistDown && driving)
                 {
                     BusController.ArcadeAssist = !BusController.ArcadeAssist;
-                    Hud.Toast(BusController.ArcadeAssist ? "Arcade yardımı açık" : "Gerçekçi sürüş");
+                    Hud.Toast(BusController.ArcadeAssist ? "Arcade yardımı açık" : "Gerçekçi sürüş", urgent: true);
                 }
                 if (Inp.QualityDown && driving) QualityMenu.Cycle(rig.GetComponent<Camera>(), motionBlur, filmGrain);
                 if (IsOver && Inp.AnyStartDown) { Restart(); return; }

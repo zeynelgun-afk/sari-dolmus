@@ -8,8 +8,8 @@ namespace SariDolmus
     /// Graphics quality Düşük / Orta / Yüksek. Trades detail for CPU/GPU load at runtime:
     /// render scale (STP upscales back), shadow distance/resolution/cascades, draw distance of the small
     /// "detail" layer, camera far plane, how far street-lamp lights stay on at night, and costly post effects.
-    /// Mode (Settings → Görüntü kalitesi, saved): Otomatik (default) starts at Yüksek and steps down one level when
-    /// the frame rate stays under ~42 fps, back up after a calm minute; or a fixed level. G cycles fixed levels.
+    /// Mode (Settings → Görüntü kalitesi, saved): Otomatik (default) starts at Yüksek and steps down one level only
+    /// after a sustained shortfall (see Tick), back up after 20 s of headroom; or a fixed level. G cycles fixed levels.
     /// The pipeline asset is a project asset: original values are restored when play stops, so the editor
     /// settings (RenderSetup.cs) stay the source of truth.
     /// </summary>
@@ -42,7 +42,7 @@ namespace SariDolmus
                 Application.quitting += Restore;
             }
             Current = LevelForMode(GameSettings.Quality);
-            frames = 0; sum = 0; calm = 0;
+            Settle(); climbWait = 20f; sinceClimb = 999f;
         }
 
         static Level LevelForMode(int mode) => mode == 3 ? Level.Dusuk : mode == 2 ? Level.Orta : Level.Yuksek;   // 0 auto starts high
@@ -54,7 +54,7 @@ namespace SariDolmus
             Current = (Level)(((int)Current + 1) % 3);
             GameSettings.Quality = ModeForLevel(Current);
             Apply(cam, blur, grain);
-            Hud.Toast("Kalite: " + Name);
+            Hud.Toast("Kalite: " + Name, urgent: true);
         }
 
         /// <summary>Settings menu: 0 Otomatik, 1 Yüksek, 2 Orta, 3 Düşük.</summary>
@@ -62,41 +62,94 @@ namespace SariDolmus
         {
             GameSettings.Quality = mode;
             Current = LevelForMode(mode);
-            frames = 0; sum = 0; calm = 0;
+            Settle();
             Apply(lastCam, lastBlur, lastGrain);
         }
 
         // ---------- automatic mode ----------
-        static int frames; static float sum, calm, sinceDrop = 999f;
+        // Only a sustained shortfall lowers the level: three 4 s windows in a row under 42 fps, counted only while
+        // driving and not in the first 10 s after the scene starts, the level changes or a menu / the shop / the map
+        // closes (loading hitches and shader warm-up made one slow window enough before). With vsync the frame rate
+        // is quantised (on a 120 Hz screen a 17 ms frame shows as 40 fps), so when the frame timing stats exist a
+        // window only counts as slow if the measured work time (GPU, render thread, main thread minus the wait for
+        // present) is really over 1/42 s. Back up after 20 s of headroom; if that level falls again within a minute,
+        // the next climb waits twice as long (up to 4 min). Every automatic change is written to Player.log.
+        const float WindowS = 4f, LowFps = 42f, SettleS = 10f;
+        const int SlowWindows = 3;
+        static int frames, slowRun; static float sum, settle = SettleS, calm, climbWait = 20f, sinceClimb = 999f;
+        static double workSum; static int workN;
+        static readonly float[] lastFps = new float[SlowWindows];
+        static readonly FrameTiming[] timing = new FrameTiming[1];
+        /// <summary>Tests: the last finished window (fps, work ms; -1 = no frame timing).</summary>
+        public static float LastWindowFps, LastWindowWorkMs = -1;
+        public static int AutoChanges;
+
+        /// <summary>Start counting again after a pause, a level change or the scene start.</summary>
+        static void Settle() { settle = SettleS; frames = 0; sum = 0; workSum = 0; workN = 0; slowRun = 0; calm = 0; }
 
         /// <summary>Called every frame by Game (real time). Averages 4 s windows; ignores frozen menus.</summary>
         public static void Tick(float unscaledDt, bool running)
         {
             // window resized / fullscreen toggled: the pixel budget gives a different render scale
             if (asset != null && (Screen.width != shownW || Screen.height != shownH)) Apply(lastCam, lastBlur, lastGrain);
-            if (!Auto || !running || unscaledDt <= 0 || unscaledDt > .5f) return;
-            sinceDrop += unscaledDt;
+            if (!Auto) return;
+            if (!running || unscaledDt <= 0) { Settle(); return; }   // start screen, pause, map, shop, game over
+            if (unscaledDt > .5f) return;                              // a one-off hitch (loading, alt-tab)
+            sinceClimb += unscaledDt;
+            if (settle > 0) { settle -= unscaledDt; return; }
             frames++; sum += unscaledDt;
-            if (sum < 4f) return;
-            float fps = frames / sum;
-            frames = 0; sum = 0;
-            if (fps < 42f && Current != Level.Dusuk)
+            if (FrameTimingManager.IsFeatureEnabled())
             {
-                Current--; sinceDrop = 0; calm = 0;
-                Apply(lastCam, lastBlur, lastGrain);
-                Hud.Toast("Kalite otomatik düşürüldü: " + Name);
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, timing) > 0 && timing[0].gpuFrameTime > 0)
+                {
+                    var t = timing[0];
+                    double main = System.Math.Max(0, t.cpuMainThreadFrameTime - t.cpuMainThreadPresentWaitTime);
+                    workSum += System.Math.Max(t.gpuFrameTime, System.Math.Max(main, t.cpuRenderThreadFrameTime));
+                    workN++;
+                }
             }
-            else if (fps > 57f && Current != Level.Yuksek && sinceDrop > 60f)
+            if (sum < WindowS) return;
+            float fps = frames / sum, work = workN > frames / 2 ? (float)(workSum / workN) : -1f;
+            frames = 0; sum = 0; workSum = 0; workN = 0;
+            LastWindowFps = fps; LastWindowWorkMs = work;
+            for (int i = SlowWindows - 1; i > 0; i--) lastFps[i] = lastFps[i - 1];
+            lastFps[0] = fps;
+
+            bool slow = fps < LowFps && (work < 0 || work > 1000f / LowFps);
+            // headroom for the next level up: ~1.35x the GPU work (Iris Xe: Düşük 24, Orta 32, Yüksek 43 ms)
+            bool roomy = work < 0 ? fps > 57f : fps > 50f && work * 1.35f < 1000f / 48f;
+            if (slow)
             {
-                calm += 4f;
-                if (calm >= 20f) { Current++; calm = 0; sinceDrop = 0; Apply(lastCam, lastBlur, lastGrain); Hud.Toast("Kalite otomatik yükseltildi: " + Name); }
+                calm = 0;
+                if (++slowRun >= SlowWindows && Current != Level.Dusuk)
+                {
+                    if (sinceClimb < 60f) climbWait = Mathf.Min(240f, climbWait * 2);   // it was too optimistic
+                    Change(-1, $"{lastFps[2]:F0}, {lastFps[1]:F0}, {lastFps[0]:F0} fps" + (work >= 0 ? $", work {work:F1} ms" : ""));
+                }
+                return;
+            }
+            slowRun = 0;
+            if (roomy && Current != Level.Yuksek)
+            {
+                calm += WindowS;
+                if (calm >= climbWait) { sinceClimb = 0; Change(+1, $"{fps:F0} fps" + (work >= 0 ? $", work {work:F1} ms" : "") + $" for {calm:F0} s"); }
             }
             else calm = 0;
+        }
+
+        static void Change(int step, string why)
+        {
+            var from = Name;
+            Current += step; AutoChanges++;
+            Apply(lastCam, lastBlur, lastGrain);   // also settles
+            Debug.Log($"[SariDolmus] quality auto: {from} -> {Name} ({why}; screen {Screen.width}x{Screen.height}, render scale {RenderScale:F2}, next climb after {climbWait:F0} s)");
         }
 
         public static void Apply(Camera cam, MotionBlur blur, FilmGrain grain)
         {
             lastCam = cam; lastBlur = blur; lastGrain = grain;
+            Settle();   // the new level gets its own warm-up before it is judged
             if (asset != null)
             {
                 switch (Current)
@@ -107,7 +160,7 @@ namespace SariDolmus
                 }
                 // pixel budget: a high-resolution laptop screen (2880×1659 = 4.8 MP on an integrated GPU) rendered
                 // at .77 was 3.7× the pixels of 720p. Cap the internal resolution per level; STP upscales to the screen.
-                float budget = Current == Level.Dusuk ? 1280 * 720 : Current == Level.Orta ? 1600 * 900 : 1920 * 1080;
+                float budget = Current == Level.Dusuk ? 1280 * 720 : Current == Level.Orta ? 1600 * 900 : 1920 * 1080 * HighBudgetMul;
                 float px = Mathf.Max(1, Screen.width * Screen.height);
                 asset.renderScale = Mathf.Clamp(Mathf.Min(asset.renderScale, Mathf.Sqrt(budget / px)), .4f, 1f);
                 shownW = Screen.width; shownH = Screen.height;
@@ -131,6 +184,8 @@ namespace SariDolmus
         }
 
         static int shownW, shownH;
+        /// <summary>Multiplies the Yüksek pixel budget (tests measure the native resolution with a large value).</summary>
+        public static float HighBudgetMul = 1f;
         static UpscalingFilterSelection originalUpscaler = UpscalingFilterSelection.STP;
         /// <summary>Tests / HUD: the render scale actually in use.</summary>
         public static float RenderScale => asset != null ? asset.renderScale : 1f;

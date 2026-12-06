@@ -53,12 +53,16 @@ namespace SariDolmus
         Game game;
         ClientWebSocket ws;
         CancellationTokenSource cts;
-        bool joined, sending;
+        bool joined;
         int refN = 1;
         float sendTimer, hbTimer, retryTimer;
         readonly Dictionary<string, Peer> peers = new Dictionary<string, Peer>();
         readonly List<string> drop = new List<string>();
-        readonly Queue<string> outbox = new Queue<string>();     // join / heartbeat / bye: never dropped
+        // Send side, shared with the send loop on a thread-pool thread (guarded by outLock):
+        readonly object outLock = new object();
+        readonly Queue<string> outbox = new Queue<string>();     // join / heartbeat / voice: never dropped, in order
+        string pendingPos;                                       // latest position: replaced, not queued (sent after the outbox)
+        bool sending; int sendGen;                               // one SendAsync at a time; gen invalidates a loop of an old socket
         readonly StringBuilder sb = new StringBuilder(256);
 
         public static void Create(Game g)
@@ -88,8 +92,8 @@ namespace SariDolmus
             try
             {
                 await ws.ConnectAsync(new Uri("wss://" + Ref + ".supabase.co/realtime/v1/websocket?apikey=" + Key + "&vsn=1.0.0"), token);
-                outbox.Enqueue("{\"topic\":\"" + Topic + "\",\"event\":\"phx_join\",\"payload\":{\"config\":{\"broadcast\":{\"self\":false,\"ack\":false},\"presence\":{\"key\":\"\"},\"private\":false}},\"ref\":\"1\",\"join_ref\":\"1\"}");
-                Pump();
+                Enqueue("{\"topic\":\"" + Topic + "\",\"event\":\"phx_join\",\"payload\":{\"config\":{\"broadcast\":{\"self\":false,\"ack\":false},\"presence\":{\"key\":\"\"},\"private\":false}},\"ref\":\"1\",\"join_ref\":\"1\"}");
+                Kick();
                 await Receive(ws, token);
             }
             catch (Exception e) { if (!token.IsCancellationRequested) Debug.Log("[Online] " + e.Message); }
@@ -104,7 +108,8 @@ namespace SariDolmus
             var old = ws; ws = null; cts = null;
             if (old != null) { try { old.Abort(); old.Dispose(); } catch { } }
             foreach (var p in peers.Values) if (p.go) Destroy(p.go);
-            peers.Clear(); outbox.Clear(); sending = false;
+            peers.Clear();
+            lock (outLock) { outbox.Clear(); pendingPos = null; sending = false; sendGen++; }
             Status = "Kapalı"; RebuildHud();
         }
 
@@ -153,7 +158,7 @@ namespace SariDolmus
             if (env.payload.@event == "v")
             {
                 if (!GameSettings.Voice || string.IsNullOrEmpty(pos.d) || !peers.TryGetValue(pos.id, out var talker)) return;
-                if (talker.voice == null) talker.voice = talker.go.AddComponent<VoicePlayback>();
+                if (talker.voice == null) talker.voice = VoicePlayback.Create(talker.go.transform);
                 try { talker.voice.Push(Convert.FromBase64String(pos.d)); } catch (FormatException) { return; }
                 if (VoiceChat.Instance != null) VoiceChat.Instance.ReceivedChunks++;
                 return;
@@ -180,29 +185,71 @@ namespace SariDolmus
             }
             if (!joined) return;
             hbTimer += dt;
-            if (hbTimer > 25f) { hbTimer = 0; outbox.Enqueue("{\"topic\":\"phoenix\",\"event\":\"heartbeat\",\"payload\":{},\"ref\":\"" + (++refN) + "\"}"); }
+            if (hbTimer > 25f) { hbTimer = 0; Enqueue("{\"topic\":\"phoenix\",\"event\":\"heartbeat\",\"payload\":{},\"ref\":\"" + (++refN) + "\"}"); }
+            // positions: a steady 8 Hz tick (the remainder is kept, not reset to 0 as before), independent of the voice
+            // traffic; an unsent position is replaced by the newer one, so at most 8 per second go out
             sendTimer += dt;
-            if (game.Started && sendTimer >= 1f / SendHz && outbox.Count == 0 && !sending) { sendTimer = 0; outbox.Enqueue(PosMessage()); }
-            if (outbox.Count > 0 && !sending) Pump();   // an async call per frame would allocate for nothing
+            const float period = 1f / SendHz;
+            if (game.Started && sendTimer >= period)
+            {
+                sendTimer = Mathf.Min(sendTimer - period, period);
+                var msg = PosMessage();
+                lock (outLock) pendingPos = msg;
+            }
+            Kick();
             UpdatePeers();
         }
 
-        /// <summary>ClientWebSocket allows one send at a time: queue, send in order.</summary>
-        async void Pump()
+        void Enqueue(string msg) { lock (outLock) outbox.Enqueue(msg); }
+
+        /// <summary>
+        /// Starts the send loop if there is something to send and no loop is running (main thread; no allocation when idle).
+        /// ClientWebSocket allows one send at a time, so a single loop sends everything in order.
+        /// </summary>
+        void Kick()
         {
-            if (sending || ws == null || ws.State != WebSocketState.Open || outbox.Count == 0) return;
-            sending = true;
-            var socket = ws; var token = cts.Token;
+            var socket = ws;
+            if (socket == null || cts == null || socket.State != WebSocketState.Open) return;
+            int gen;
+            lock (outLock)
+            {
+                if (sending || (outbox.Count == 0 && pendingPos == null)) return;
+                sending = true; gen = sendGen;
+            }
+            SendLoop(socket, cts.Token, gen);
+        }
+
+        /// <summary>
+        /// Sends queued messages, then the latest position. Continues on a thread-pool thread (ConfigureAwait(false)):
+        /// awaiting on Unity's SynchronizationContext resumed only in the next frame's Update tick, so every message
+        /// cost at least one frame (plus the frame in which Update still saw it busy), and positions were only queued
+        /// on a frame with an empty queue and no send in flight. With 10 voice chunks/s at a low frame rate that leaves
+        /// few such frames: the likely cause of own positions arriving at ~2/s instead of 8 and of voice arriving in
+        /// bursts (measured 2026-12-06; the frame rate during that run is not known).
+        /// </summary>
+        async void SendLoop(ClientWebSocket socket, CancellationToken token, int gen)
+        {
             try
             {
-                while (outbox.Count > 0 && socket.State == WebSocketState.Open)
+                while (true)
                 {
-                    var bytes = Encoding.UTF8.GetBytes(outbox.Dequeue());
-                    await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, token);
+                    string next;
+                    lock (outLock)
+                    {
+                        if (gen != sendGen) return;   // Disconnect: a new loop may own the new socket
+                        if (socket.State != WebSocketState.Open || (outbox.Count == 0 && pendingPos == null)) { sending = false; return; }
+                        if (outbox.Count > 0) next = outbox.Dequeue();
+                        else { next = pendingPos; pendingPos = null; }
+                    }
+                    var bytes = Encoding.UTF8.GetBytes(next);
+                    await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
                 }
             }
-            catch (Exception e) { if (!token.IsCancellationRequested) Debug.Log("[Online] send: " + e.Message); }
-            sending = false;
+            catch (Exception e)
+            {
+                if (!token.IsCancellationRequested) Debug.Log("[Online] send: " + e.Message);
+                lock (outLock) if (gen == sendGen) sending = false;
+            }
         }
 
         void SendNow(string s)
@@ -230,16 +277,27 @@ namespace SariDolmus
         public void SendVoice(string base64, int seqN)
         {
             if (!Connected) return;
-            outbox.Enqueue("{\"topic\":\"" + Topic + "\",\"event\":\"broadcast\",\"payload\":{\"type\":\"broadcast\",\"event\":\"v\",\"payload\":{\"id\":\"" + MyId
-                           + "\",\"s\":" + seqN + ",\"d\":\"" + base64 + "\"}},\"ref\":\"" + (++refN) + "\",\"join_ref\":\"1\"}");
+            Enqueue("{\"topic\":\"" + Topic + "\",\"event\":\"broadcast\",\"payload\":{\"type\":\"broadcast\",\"event\":\"v\",\"payload\":{\"id\":\"" + MyId
+                    + "\",\"s\":" + seqN + ",\"d\":\"" + base64 + "\"}},\"ref\":\"" + (++refN) + "\",\"join_ref\":\"1\"}");
+            Kick();   // don't wait for the next Online.Update
+        }
+
+        /// <summary>VoiceChat ducking: a remote driver's voice arrived within the last <paramref name="window"/> seconds (unscaled).</summary>
+        public bool VoiceActive(float window)
+        {
+            float now = Time.unscaledTime;
+            foreach (var p in peers.Values)
+                if (p.voice != null && now - p.voice.LastVoice < window) return true;
+            return false;
         }
 
         /// <summary>"Konuşan: Ali" while a remote driver's voice arrived in the last 0.6 s, else empty.</summary>
         public string TalkerLine()
         {
             Peer best = null;
+            float now = Time.unscaledTime;
             foreach (var p in peers.Values)
-                if (p.voice != null && Time.time - p.voice.LastVoice < .6f && (best == null || p.voice.LastVoice > best.voice.LastVoice)) best = p;
+                if (p.voice != null && now - p.voice.LastVoice < .6f && (best == null || p.voice.LastVoice > best.voice.LastVoice)) best = p;
             if (best == null) return "";
             if (best != lastTalker) { lastTalker = best; lastTalkerLine = "Konuşan: " + best.name; }
             return lastTalkerLine;

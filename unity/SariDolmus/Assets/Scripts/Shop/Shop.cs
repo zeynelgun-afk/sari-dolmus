@@ -97,7 +97,7 @@ namespace SariDolmus
         /// False during AutoShot runs: the test project copy shares this product's persistentDataPath and must
         /// neither read the player's save (telemetry would drift) nor overwrite it.
         /// </summary>
-        public static readonly bool Persist = Array.IndexOf(Environment.GetCommandLineArgs(), "-sdShots") < 0;
+        public static readonly bool Persist = !GameSettings.IsTest;   // -sdShots / -sdSweep
 
         Game game;
         SaveData data = new SaveData();

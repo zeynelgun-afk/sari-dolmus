@@ -62,6 +62,10 @@ namespace SariDolmus
             CollectPois();
             for (int i = 0; i < m.buildings.Length; i++) Building(i, m.buildings[i]);
             DeadEnds();
+            // the carriageway is complete now (strips, junction fills, turning circles): markings and crossings are
+            // checked against it, and the sidewalks are cut where they would lie on any of it
+            foreach (var ed in Net.Edges) { float s0 = Trim(ed, true), s1 = ed.len - Trim(ed, false); if (s1 - s0 >= .3f) Markings(ed, s0, s1); }
+            Sidewalks();
             TreesAndLamps();
             cells.Flush(transform, "Osm");
             batch.Flush(transform, "OsmParts");
@@ -166,22 +170,42 @@ namespace SariDolmus
         static Vector3 V(Vector2 p, float y) => new Vector3(p.x, y, p.y);
         static Vector2 UvW(Vector2 p, float tile) => p / tile;
 
+        /// <summary>
+        /// Carriageway (asphalt strips between the junctions, junction fills) is drawn here and recorded as convex
+        /// pieces; the sidewalk bands are only recorded (each edge's full length, node to node, both sides) and drawn
+        /// later by Sidewalks(), cut by every piece of carriageway. That one rule replaces the old per-case corner
+        /// slabs: corners close by themselves, shallow merges get a clean nose, no sidewalk lies across a lane.
+        /// </summary>
         void Roads()
         {
             foreach (var e in Net.Edges)
             {
-                float s0 = Net.Nodes[e.a].radius, s1 = e.len - Net.Nodes[e.b].radius;
-                if (s1 - s0 < .3f) continue;
-                var samples = Samples(e, s0, s1);
+                float s0 = Trim(e, true), s1 = e.len - Trim(e, false);
                 float hw = e.width / 2;
-                // asphalt strip, sidewalks + kerb faces on both sides
-                Strip(samples, -hw, hw, .02f, asph, 5.7f);
-                Strip(samples, hw, hw + SW, Kerb, side, 4.2f);
-                Strip(samples, -hw - SW, -hw, Kerb, side, 4.2f);
-                KerbFace(samples, hw, true); KerbFace(samples, -hw, false);
-                Markings(e, s0, s1);
+                if (s1 - s0 >= .3f)
+                {
+                    var samples = Samples(e, s0, s1);
+                    Strip(samples, -hw, hw, .02f, asph, 5.7f);
+                    Register(samples, -hw, hw, asphaltPolys, asphaltGrid, e.id);
+                }
+                var full = Samples(e, 0, e.len);
+                Register(full, hw, hw + SW, walkPolys, walkGrid, e.id);
+                Register(full, -hw - SW, -hw, walkPolys, walkGrid, e.id);
             }
-            foreach (var n in Net.Nodes) if (n.edges.Count >= 3) { Junction(n); Corners(n); }
+            foreach (var n in Net.Nodes) if (n.edges.Count >= 2) Joint(n);
+            ShortLinks();
+        }
+
+        /// <summary>
+        /// How far the asphalt strip of e stays back from its node (the junction fill covers the rest): the node's
+        /// radius, shared out in proportion when the edge is shorter than both radii (two junctions a few metres
+        /// apart: the fills then meet at the same arm end instead of overlapping past each other's centre).
+        /// </summary>
+        float Trim(RoadNet.Edge e, bool atA)
+        {
+            float ra = Net.Nodes[e.a].radius, rb = Net.Nodes[e.b].radius;
+            if (ra + rb > e.len - .3f && ra + rb > 0) { float k = e.len / (ra + rb); ra *= k; rb *= k; }   // no strip: fills meet
+            return atA ? ra : rb;
         }
 
         /// <summary>After the buildings (the circle checks the walls), before trees and lamps (they avoid it).</summary>
@@ -213,57 +237,24 @@ namespace SariDolmus
             TurningCircleAt.Add((c, R + SW));
             float inAng = Mathf.Atan2(-t.y, -t.x), gap = Mathf.Asin(Mathf.Clamp01((hw + SW) / R)) + .05f;
             const int Seg = 28;
+            var disc = new Vector2[Seg];
             for (int i = 0; i < Seg; i++)
             {
                 float a0 = i * Mathf.PI * 2 / Seg, a1 = (i + 1) * Mathf.PI * 2 / Seg;
                 Vector2 pa = c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * R, pb = c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * R;
+                disc[i] = pa;
                 cells.Tri(asph, V(c, .021f), V(pb, .021f), V(pa, .021f), UvW(c, 5.7f), UvW(pb, 5.7f), UvW(pa, 5.7f));
-                // sidewalk ring + kerb, except where the road comes in
+                // sidewalk ring (drawn with the other sidewalks, kerb faces from the cut), except where the road comes in
                 float mid = (a0 + a1) / 2;
                 if (Mathf.Abs(Mathf.DeltaAngle(mid * Mathf.Rad2Deg, inAng * Mathf.Rad2Deg)) < gap * Mathf.Rad2Deg) continue;
                 Vector2 qa = c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * (R + SW), qb = c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * (R + SW);
-                cells.Quad(side, V(pa, Kerb), V(pb, Kerb), V(qb, Kerb), V(qa, Kerb), UvW(pa, 4.2f), UvW(pb, 4.2f), UvW(qb, 4.2f), UvW(qa, 4.2f), false);
-                cells.Quad(kerb, V(pa, 0), V(pa, Kerb), V(pb, Kerb), V(pb, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
-                cells.Quad(kerb, V(pb, 0), V(pb, Kerb), V(pa, Kerb), V(pa, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                AddPoly(walkPolys, walkGrid, new[] { pa, pb, qb, qa }, -1 - n.id);
             }
+            AddPoly(asphaltPolys, asphaltGrid, disc, -1 - n.id);
             TurningCircles++;
         }
 
-        /// <summary>
-        /// Sidewalk corners: between each pair of neighbouring streets at a junction, a raised slab joins the left
-        /// sidewalk of one to the right sidewalk of the next (the strips stop where the junction starts), with its kerb.
-        /// </summary>
-        void Corners(RoadNet.Node n)
-        {
-            var arms = new List<(float ang, Vector2 p, Vector2 r, float hw)>();
-            foreach (var ei in n.edges)
-            {
-                var e = Net.Edges[ei]; bool atA = e.a == n.id;
-                var p = RoadNet.PointAt(e, atA ? Mathf.Min(n.radius, e.len) : Mathf.Max(0, e.len - n.radius), out var t);
-                if (!atA) t = -t;
-                arms.Add((Mathf.Atan2(t.y, t.x), p, RoadNet.Right(t), e.width / 2));
-            }
-            arms.Sort((a, b) => a.ang.CompareTo(b.ang));
-            for (int i = 0; i < arms.Count; i++)
-            {
-                var A = arms[i]; var B = arms[(i + 1) % arms.Count];
-                float gap = Mathf.Repeat(B.ang - A.ang, Mathf.PI * 2);
-                if (gap > Mathf.PI * 1.15f || gap < .15f) continue;       // no corner on the open side of a dead end / overlapping arms
-                // A's left side faces B; B's right side faces A
-                Vector2 ak = A.p - A.r * A.hw, ao = A.p - A.r * (A.hw + SW), bk = B.p + B.r * B.hw, bo = B.p + B.r * (B.hw + SW);
-                if ((ak - bk).magnitude > n.radius * 3.5f) continue;
-                var poly = new[] { ak, ao, bo, bk };
-                if (RoadNet.SignedArea(poly) > 0) System.Array.Reverse(poly);   // clockwise from above
-                cells.Tri(side, V(poly[0], Kerb), V(poly[1], Kerb), V(poly[2], Kerb), UvW(poly[0], 4.2f), UvW(poly[1], 4.2f), UvW(poly[2], 4.2f));
-                cells.Tri(side, V(poly[0], Kerb), V(poly[2], Kerb), V(poly[3], Kerb), UvW(poly[0], 4.2f), UvW(poly[2], 4.2f), UvW(poly[3], 4.2f));
-                // kerb face along ak→bk, facing the junction
-                var mid = (ak + bk) / 2; var face = (n.p - mid);
-                var d = (bk - ak); bool flip = Vector2.Dot(RoadNet.Right(d.normalized), face) < 0;
-                Vector2 l = flip ? bk : ak, rr = flip ? ak : bk;   // seen from the junction: l on the left
-                cells.Quad(kerb, V(l, 0), V(l, Kerb), V(rr, Kerb), V(rr, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
-                Corners_++;
-            }
-        }
+        /// <summary>Tests: sidewalk corners closed at junctions (pairs of neighbouring streets).</summary>
         public int Corners_;
 
         // ---------- walkable sidewalk width (pedestrians stay out of buildings that stand close to the kerb) ----------
@@ -312,6 +303,10 @@ namespace SariDolmus
                     for (float o = .4f; o <= 1.4f + 1e-3f; o += .25f) { if (NearBuilding(c + r * (e.width / 2 + o), .45f)) break; ok = o; }
                     // a footprint over the whole sidewalk (OSM passages, odd tagging): negative = blocked, walkers turn back
                     if (InsideBuildingPad(c + r * (e.width / 2 + ok), .1f)) ok = -ok;
+                    // the same where another street's carriageway lies over this sidewalk (shallow merges: the band is cut
+                    // there and walkers would stroll in that street's lanes); the junction ends stay walkable
+                    float si = i * WalkStep;
+                    if (ok > 0 && si > Net.Nodes[e.a].radius + 1 && si < e.len - Net.Nodes[e.b].radius - 1 && OnAsphalt(c + r * (e.width / 2 + ok), 0f, e.id)) ok = -ok;
                     tab[i] = ok;
                 }
                 walkInset[(e.id, side)] = tab;
@@ -339,7 +334,9 @@ namespace SariDolmus
                 if (e.cum[k] > s0 + .2f && e.cum[k] < s1 - .2f)
                 {
                     var tin = (e.pts[k] - e.pts[k - 1]).normalized; var tout = (e.pts[k + 1] - e.pts[k]).normalized;
-                    l.Add((e.pts[k], (tin + tout).normalized));
+                    // mitre: the bisector, lengthened so the offsets keep their width through the bend
+                    var b = (tin + tout).normalized;
+                    l.Add((e.pts[k], b / Mathf.Max(.6f, Vector2.Dot(b, tin))));
                 }
             var p1 = RoadNet.PointAt(e, s1, out var t1); l.Add((p1, t1));
             return l;
@@ -357,38 +354,422 @@ namespace SariDolmus
             }
         }
 
-        void KerbFace(List<(Vector2 p, Vector2 t)> s, float off, bool rightSide)
+        /// <summary>
+        /// Junction fill (and the joint where two ways meet at an angle): asphalt from the node out to each arm's
+        /// strip, as a fan over the arms' kerb points sorted round the node. Between two neighbouring arms less than
+        /// ~180° apart the kerb is the straight chord (the sidewalk bands, cut by it, make the corner). On the outer
+        /// side of a bend (more than 180° between the arms) both kerbs run back to the node and round it on an arc,
+        /// with a sidewalk wedge outside: before, the fan triangle there turned inside out and left a bare notch.
+        /// </summary>
+        void Joint(RoadNet.Node n)
+        {
+            var arms = new List<(float ang, float ang0, Vector2 L, Vector2 R, Vector2 K0L, Vector2 K0R, float hw, int edge, Vector2 Lf, Vector2 Rf, Vector2 nf, Vector2 n0)>();
+            foreach (var ei in n.edges)
+            {
+                var e = Net.Edges[ei]; bool atA = e.a == n.id;
+                float tr = Trim(e, atA);
+                var p = RoadNet.PointAt(e, atA ? tr : e.len - tr, out var t); if (!atA) t = -t;    // away from the node
+                RoadNet.PointAt(e, atA ? 0 : e.len, out var t0); if (!atA) t0 = -t0;
+                // a little further out (at least 4 m): where a corner's outer sidewalk edge tapers to
+                float sf = Mathf.Min(e.len / 2, Mathf.Max(tr, 4f));
+                var pf = RoadNet.PointAt(e, atA ? sf : e.len - sf, out var tf); if (!atA) tf = -tf;
+                float hw = e.width / 2; var d = p - n.p;
+                float ang0 = Mathf.Atan2(t0.y, t0.x);
+                arms.Add((d.sqrMagnitude > .01f ? Mathf.Atan2(d.y, d.x) : ang0, ang0, p - RoadNet.Right(t) * hw, p + RoadNet.Right(t) * hw,
+                          n.p - RoadNet.Right(t0) * hw, n.p + RoadNet.Right(t0) * hw, hw, ei,
+                          pf - RoadNet.Right(tf) * hw, pf + RoadNet.Right(tf) * hw, RoadNet.Right(tf), RoadNet.Right(t0)));
+            }
+            arms.Sort((a, b) => a.ang.CompareTo(b.ang));
+            if (arms.Count == 2 && Mathf.Abs(Mathf.Repeat(arms[1].ang0 - arms[0].ang0, Mathf.PI * 2) - Mathf.PI) < .03f && Mathf.Abs(arms[0].hw - arms[1].hw) < .05f)
+                return;   // a way simply continues: nothing to fill
+            // the outline, walked round in arm order: each arm's mouth (right kerb → left kerb), then to the next arm
+            var pts = new List<Vector2>();
+            var armAt = new int[arms.Count];
+            const float Step = 12f * Mathf.Deg2Rad;
+            for (int i = 0; i < arms.Count; i++)
+            {
+                var A = arms[i]; var B = arms[(i + 1) % arms.Count];
+                armAt[i] = pts.Count;
+                pts.Add(A.R); pts.Add(A.L);
+                float gap = Mathf.Repeat(B.ang - A.ang, Mathf.PI * 2);
+                // the corner's sidewalk: the hull of both bands' ends (A's left, B's right), cut by the asphalt later;
+                // its outer edge runs straight from one street's sidewalk edge to the other's, so two streets of
+                // different width meet without a step (as the old corner slabs did)
+                float a0 = A.ang0 + Mathf.PI / 2, span = Mathf.Repeat(B.ang0 - Mathf.PI / 2 - a0, Mathf.PI * 2);
+                if (span > Mathf.PI * 1.6f) span = 0;   // a hair below zero
+                if (gap > 60f * Mathf.Deg2Rad && (gap < Mathf.PI - .05f || span < 3f * Mathf.Deg2Rad))
+                    AddPoly(walkPolys, walkGrid, Hull(new[] { A.Lf, A.Lf - A.nf * SW, A.K0L - A.n0 * SW, B.Rf, B.Rf + B.nf * SW, B.K0R + B.n0 * SW }), -1 - n.id);
+                if (gap < Mathf.PI - .05f) { if (n.edges.Count >= 3) Corners_++; continue; }   // straight chord to B
+                // the outside of a bend: A's left kerb and B's right kerb back to the node, an arc between them
+                pts.Add(A.K0L);
+                if (span >= .02f)
+                {
+                    int steps = Mathf.Max(1, Mathf.CeilToInt(span / Step));
+                    Vector2 Dir(float a) => new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                    for (int k = 0; k < steps; k++)
+                    {
+                        float u0 = k / (float)steps, u1 = (k + 1) / (float)steps;
+                        float r0 = Mathf.Lerp(A.hw, B.hw, u0), r1 = Mathf.Lerp(A.hw, B.hw, u1);
+                        Vector2 d0 = Dir(a0 + span * u0), d1 = Dir(a0 + span * u1);
+                        if (k > 0) pts.Add(n.p + d0 * r0);
+                        AddPoly(walkPolys, walkGrid, new[] { n.p + d0 * r0, n.p + d1 * r1, n.p + d1 * (r1 + SW), n.p + d0 * (r0 + SW) }, -1 - n.id);
+                    }
+                    ReflexJoints++;
+                }
+                pts.Add(B.K0R);
+            }
+            // each arm's mouth with the outline points either side of it (ShortLinks joins two fills over a short edge)
+            for (int i = 0; i < arms.Count; i++)
+            {
+                int ri = armAt[i], m = pts.Count;
+                Vector2 R = pts[ri], L = pts[ri + 1], X = R, Y = L;
+                for (int k = 1; k < m && (X - R).sqrMagnitude < 1e-4f; k++) X = pts[(ri - k + m) % m];
+                for (int k = 2; k < m + 1 && (Y - L).sqrMagnitude < 1e-4f; k++) Y = pts[(ri + k) % m];
+                mouths[(n.id, arms[i].edge)] = (X, R, L, Y);
+            }
+            var ring = new List<Vector2>();
+            foreach (var q in pts) if (ring.Count == 0 || (q - ring[ring.Count - 1]).sqrMagnitude > 1e-4f) ring.Add(q);
+            if (ring.Count > 1 && (ring[0] - ring[ring.Count - 1]).sqrMagnitude < 1e-4f) ring.RemoveAt(ring.Count - 1);
+            if (ring.Count < 3) return;
+            // fan from the node. Where arms overlap (shallow angles) the outline doubles back on itself; those fan
+            // triangles are turned the right way up and drawn anyway: the overlap is road either way. (Sorting the
+            // points by angle instead, as before, mixed up points on the same ray: holes at kerb steps, slivers.)
+            bool star = true; float turn = 0;
+            for (int i = 0; i < ring.Count; i++)
+            {
+                Vector2 a = ring[i] - n.p, b = ring[(i + 1) % ring.Count] - n.p;
+                float cr = a.x * b.y - a.y * b.x;
+                if (cr <= 1e-4f) star = false;
+                turn += Mathf.Atan2(cr, Vector2.Dot(a, b));
+            }
+            bool convex = star && Mathf.Abs(turn - Mathf.PI * 2) < .01f && IsConvex(ring);
+            if (convex) AddPoly(asphaltPolys, asphaltGrid, ring, -1 - n.id);
+            for (int i = 0; i < ring.Count; i++)
+            {
+                var a = ring[i]; var b = ring[(i + 1) % ring.Count];
+                float cr = (a.x - n.p.x) * (b.y - n.p.y) - (a.y - n.p.y) * (b.x - n.p.x);
+                if (Mathf.Abs(cr) < 1e-3f) continue;
+                if (cr < 0) (a, b) = (b, a);
+                // (centre, b, a) is clockwise from above
+                cells.Tri(asph, V(n.p, .021f), V(b, .021f), V(a, .021f), UvW(n.p, 5.7f), UvW(b, 5.7f), UvW(a, 5.7f));
+                if (!convex) AddPoly(asphaltPolys, asphaltGrid, new[] { n.p, a, b }, -1 - n.id);
+            }
+            JointFills++;
+        }
+        /// <summary>Tests: junction / bend fills, and bends whose outer side got the kerb arc + sidewalk wedge.</summary>
+        public int JointFills, ReflexJoints;
+
+        /// <summary>Per (node, edge): the outline point before the arm's right kerb, the right and left kerb points, the point after.</summary>
+        readonly Dictionary<(int, int), (Vector2 X, Vector2 R, Vector2 L, Vector2 Y)> mouths = new Dictionary<(int, int), (Vector2, Vector2, Vector2, Vector2)>();
+
+        /// <summary>
+        /// Two junctions a few metres apart (an edge too short for a strip of its own): both fills end at the same
+        /// mouth, and on each side the two corner chords meet at that kerb point. Where they meet at a sharp inward
+        /// angle the sidewalk ended in a spike reaching into the junction; that notch is filled with asphalt so the
+        /// kerb runs straight from one junction's corner to the other's.
+        /// </summary>
+        void ShortLinks()
+        {
+            foreach (var e in Net.Edges)
+            {
+                if (e.len - Trim(e, true) - Trim(e, false) >= .3f) continue;      // has a strip
+                if (!mouths.TryGetValue((e.a, e.id), out var m1) || !mouths.TryGetValue((e.b, e.id), out var m2)) continue;
+                Spike(m1.X, m1.R, m2.Y, e.a);    // right side of a→b: a's outline arrives at the kerb point, b's leaves it
+                Spike(m2.X, m2.R, m1.Y, e.b);    // left side
+            }
+        }
+
+        public int SpikesFilled;
+
+        void Spike(Vector2 x, Vector2 k, Vector2 y, int node)
+        {
+            var xy = y - x; float len = xy.magnitude;
+            if (len < .3f || len > 16f) return;
+            float cr = xy.x * (k.y - x.y) - xy.y * (k.x - x.x);
+            if (cr <= 1e-3f || cr / len > 3f) return;                  // the kerb bends outwards there (a normal corner) / a deep one: leave it
+            // the sidewalk's angle at k (between the two kerbs, on the sidewalk side): only sharp spikes
+            if (Vector2.Angle(x - k, y - k) > 75f) return;
+            cells.Tri(asph, V(x, .021f), V(k, .021f), V(y, .021f), UvW(x, 5.7f), UvW(k, 5.7f), UvW(y, 5.7f));   // clockwise from above
+            AddPoly(asphaltPolys, asphaltGrid, new[] { x, k, y }, -1 - node);
+            SpikesFilled++;
+        }
+
+        // ---------- carriageway and sidewalk pieces (convex polygons, CCW in x/z, on an 8 m grid) ----------
+        class Poly2 { public Vector2[] p; public Vector2 mn, mx; public int owner; }
+        readonly List<Poly2> asphaltPolys = new List<Poly2>(), walkPolys = new List<Poly2>();
+        readonly Dictionary<long, List<int>> asphaltGrid = new Dictionary<long, List<int>>(), walkGrid = new Dictionary<long, List<int>>();
+        const float GridCell = 8f;
+        static long CellKey(int x, int z) => ((long)x << 32) ^ (uint)z;
+
+        /// <summary>Records a convex polygon (any winding; owner = edge id, or -1 - node id for fills and circles).</summary>
+        void AddPoly(List<Poly2> list, Dictionary<long, List<int>> grid, IList<Vector2> pts, int owner)
+        {
+            var a = new Vector2[pts.Count]; for (int i = 0; i < a.Length; i++) a[i] = pts[i];
+            float area = RoadNet.SignedArea(a);
+            if (Mathf.Abs(area) < 1e-4f) return;
+            if (area < 0) System.Array.Reverse(a);
+            Vector2 mn = a[0], mx = a[0]; foreach (var q in a) { mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q); }
+            int id = list.Count; list.Add(new Poly2 { p = a, mn = mn, mx = mx, owner = owner });
+            for (int x = Mathf.FloorToInt(mn.x / GridCell); x <= Mathf.FloorToInt(mx.x / GridCell); x++)
+                for (int z = Mathf.FloorToInt(mn.y / GridCell); z <= Mathf.FloorToInt(mx.y / GridCell); z++)
+                {
+                    var k = CellKey(x, z);
+                    if (!grid.TryGetValue(k, out var l)) grid[k] = l = new List<int>();
+                    l.Add(id);
+                }
+        }
+
+        /// <summary>Records a strip (offsets off0..off1 along the samples) quad by quad; a quad that a sharp bend made non-convex goes in as two triangles.</summary>
+        void Register(List<(Vector2 p, Vector2 t)> s, float off0, float off1, List<Poly2> list, Dictionary<long, List<int>> grid, int owner)
         {
             for (int i = 1; i < s.Count; i++)
             {
                 var a = s[i - 1]; var b = s[i];
-                Vector2 pa = a.p + RoadNet.Right(a.t) * off, pb = b.p + RoadNet.Right(b.t) * off;
-                // faces the road: on the right side the viewer looks right→left
-                if (rightSide) cells.Quad(kerb, V(pb, 0), V(pb, Kerb), V(pa, Kerb), V(pa, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
-                else cells.Quad(kerb, V(pa, 0), V(pa, Kerb), V(pb, Kerb), V(pb, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                var ra = RoadNet.Right(a.t); var rb = RoadNet.Right(b.t);
+                var q = new[] { a.p + ra * off0, b.p + rb * off0, b.p + rb * off1, a.p + ra * off1 };
+                if (IsConvex(q)) AddPoly(list, grid, q, owner);
+                else { AddPoly(list, grid, new[] { q[0], q[1], q[2] }, owner); AddPoly(list, grid, new[] { q[0], q[2], q[3] }, owner); }
             }
         }
 
-        void Junction(RoadNet.Node n)
+        /// <summary>Convex hull (monotone chain), CCW.</summary>
+        static Vector2[] Hull(Vector2[] pts)
         {
-            var pts = new List<Vector2>();
-            foreach (var ei in n.edges)
+            var p = (Vector2[])pts.Clone();
+            System.Array.Sort(p, (a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+            var h = new List<Vector2>();
+            float Cr(Vector2 o, Vector2 a, Vector2 b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+            for (int pass = 0; pass < 2; pass++)
             {
-                var e = Net.Edges[ei];
-                bool atA = e.a == n.id;
-                float s = atA ? Mathf.Min(n.radius, e.len) : Mathf.Max(0, e.len - n.radius);
-                var p = RoadNet.PointAt(e, s, out var t);
-                if (!atA) t = -t;                         // pointing away from the node
-                var r = RoadNet.Right(t);
-                pts.Add(p + r * e.width / 2); pts.Add(p - r * e.width / 2);
+                int start = h.Count;
+                for (int k = 0; k < p.Length; k++)
+                {
+                    var q = pass == 0 ? p[k] : p[p.Length - 1 - k];
+                    while (h.Count >= start + 2 && Cr(h[h.Count - 2], h[h.Count - 1], q) <= 1e-6f) h.RemoveAt(h.Count - 1);
+                    h.Add(q);
+                }
+                h.RemoveAt(h.Count - 1);
             }
-            pts.Sort((a, b) => Mathf.Atan2(a.y - n.p.y, a.x - n.p.x).CompareTo(Mathf.Atan2(b.y - n.p.y, b.x - n.p.x)));
-            for (int i = 0; i < pts.Count; i++)
+            return h.ToArray();
+        }
+
+        static bool IsConvex(IList<Vector2> q)
+        {
+            int n = q.Count, sign = 0;
+            for (int i = 0; i < n; i++)
             {
-                var a = pts[i]; var b = pts[(i + 1) % pts.Count];
-                // CCW sorted → (centre, b, a) is clockwise from above
-                cells.Tri(asph, V(n.p, .021f), V(b, .021f), V(a, .021f), UvW(n.p, 5.7f), UvW(b, 5.7f), UvW(a, 5.7f));
+                Vector2 a = q[i], b = q[(i + 1) % n], c = q[(i + 2) % n];
+                float cr = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+                if (Mathf.Abs(cr) < 1e-6f) continue;
+                int sg = cr > 0 ? 1 : -1;
+                if (sign == 0) sign = sg; else if (sg != sign) return false;
             }
+            return sign != 0;
+        }
+
+        static bool InConvex(Vector2[] p, Vector2 q)
+        {
+            for (int i = 0, j = p.Length - 1; i < p.Length; j = i++)
+                if ((p[i].x - p[j].x) * (q.y - p[j].y) - (p[i].y - p[j].y) * (q.x - p[j].x) < -1e-5f) return false;
+            return true;
+        }
+
+        static float DistConvex(Vector2[] p, Vector2 q)
+        {
+            if (InConvex(p, q)) return 0;
+            float best = float.MaxValue;
+            for (int i = 0, j = p.Length - 1; i < p.Length; j = i++)
+            {
+                var d = p[i] - p[j]; float l2 = d.sqrMagnitude;
+                var c = l2 > 1e-8f ? p[j] + d * Mathf.Clamp01(Vector2.Dot(q - p[j], d) / l2) : p[j];
+                best = Mathf.Min(best, (q - c).sqrMagnitude);
+            }
+            return Mathf.Sqrt(best);
+        }
+
+        readonly List<int> query = new List<int>();
+        int[] stamp = new int[0]; int stampId;
+        /// <summary>Pieces whose cells touch the box [mn, mx] (each once).</summary>
+        List<int> Query(List<Poly2> list, Dictionary<long, List<int>> grid, Vector2 mn, Vector2 mx)
+        {
+            if (stamp.Length < Mathf.Max(asphaltPolys.Count, walkPolys.Count)) stamp = new int[Mathf.Max(asphaltPolys.Count, walkPolys.Count) * 2];
+            stampId++; query.Clear();
+            for (int x = Mathf.FloorToInt(mn.x / GridCell); x <= Mathf.FloorToInt(mx.x / GridCell); x++)
+                for (int z = Mathf.FloorToInt(mn.y / GridCell); z <= Mathf.FloorToInt(mx.y / GridCell); z++)
+                    if (grid.TryGetValue(CellKey(x, z), out var l))
+                        foreach (int i in l)
+                        {
+                            if (stamp[i] == stampId) continue;
+                            stamp[i] = stampId;
+                            var P = list[i];
+                            if (P.mx.x < mn.x || P.mn.x > mx.x || P.mx.y < mn.y || P.mn.y > mx.y) continue;
+                            query.Add(i);
+                        }
+            return query;
+        }
+
+        /// <summary>
+        /// On the carriageway (a road strip, junction fill or turning circle), or within `pad` metres of it.
+        /// `notOwner`: ignore that edge's own strip (int.MinValue: ignore nothing).
+        /// </summary>
+        public bool OnAsphalt(Vector2 p, float pad, int notOwner = int.MinValue)
+        {
+            var v = new Vector2(pad + .01f, pad + .01f);
+            foreach (int i in Query(asphaltPolys, asphaltGrid, p - v, p + v))
+            {
+                var P = asphaltPolys[i];
+                if (P.owner == notOwner) continue;
+                if (pad <= 0 ? InConvex(P.p, p) : DistConvex(P.p, p) <= pad) return true;
+            }
+            return false;
+        }
+
+        /// <summary>On a drawn sidewalk (inside some sidewalk band and on no carriageway).</summary>
+        public bool OnWalk(Vector2 p)
+        {
+            if (OnAsphalt(p, 0f)) return false;
+            foreach (int i in Query(walkPolys, walkGrid, p, p)) if (InConvex(walkPolys[i].p, p)) return true;
+            return false;
+        }
+
+        /// <summary>Tests: sidewalk area cut off the carriageway (m²), sidewalk pieces drawn, kerb faces (road side) and edge faces (outer side, ends).</summary>
+        public float WalkCutArea; public int WalkPieces, KerbFaces, EdgeFaces;
+
+        /// <summary>
+        /// Draws the sidewalks: every band / wedge piece minus every carriageway piece it overlaps (convex difference,
+        /// so the result stays convex pieces), raised to the kerb height. Then the vertical faces, found from the
+        /// result: along each piece edge, where the ground just outside is carriageway → kerb face towards the road;
+        /// where it is neither carriageway nor sidewalk → a face down to the ground (outer edge, ends at the map edge
+        /// and dead ends: the slab is closed instead of hollow); between two sidewalk pieces → nothing.
+        /// </summary>
+        void Sidewalks()
+        {
+            var pieces = new List<Vector2[]>();
+            var cur = new List<Vector2[]>(); var next = new List<Vector2[]>();
+            var cand = new List<int>();
+            foreach (var w in walkPolys)
+            {
+                cur.Clear(); cur.Add(w.p);
+                float before = Mathf.Abs(Area(w.p)), after = 0;
+                cand.Clear(); cand.AddRange(Query(asphaltPolys, asphaltGrid, w.mn, w.mx));
+                foreach (int ci in cand)
+                {
+                    var C = asphaltPolys[ci].p;
+                    next.Clear();
+                    foreach (var q in cur)
+                    {
+                        if (!Overlap(q, C)) next.Add(q);
+                        else Subtract(q, C, next);
+                    }
+                    (cur, next) = (next, cur);
+                    if (cur.Count == 0) break;
+                }
+                foreach (var q in cur)
+                {
+                    float a = Area(q);
+                    if (a < .002f) continue;
+                    after += a;
+                    pieces.Add(q);
+                    for (int i = 1; i + 1 < q.Length; i++)   // CCW → (0, i+1, i) is clockwise from above
+                        cells.Tri(side, V(q[0], Kerb), V(q[i + 1], Kerb), V(q[i], Kerb), UvW(q[0], 4.2f), UvW(q[i + 1], 4.2f), UvW(q[i], 4.2f));
+                }
+                WalkCutArea += Mathf.Max(0, before - after);
+            }
+            WalkPieces = pieces.Count;
+            // vertical faces
+            const float Sub = 1.5f;
+            foreach (var q in pieces)
+                for (int i = 0; i < q.Length; i++)
+                {
+                    Vector2 a = q[i], b = q[(i + 1) % q.Length];
+                    float len = (b - a).magnitude; if (len < .02f) continue;
+                    var outw = RoadNet.Right((b - a) / len);              // CCW: the outside is on the right
+                    int n = Mathf.Max(1, Mathf.CeilToInt(len / Sub));
+                    int runClass = -1; float runStart = 0;
+                    for (int k = 0; k <= n; k++)
+                    {
+                        int c = k < n ? Classify(Vector2.Lerp(a, b, (k + .5f) / n) + outw * .05f) : -2;
+                        if (c == runClass) continue;
+                        if (runClass == 0 || runClass == 1)
+                        {
+                            Vector2 pa = Vector2.Lerp(a, b, runStart), pb = Vector2.Lerp(a, b, k / (float)n);
+                            // seen from outside, a is on the left
+                            cells.Quad(kerb, V(pa, 0), V(pa, Kerb), V(pb, Kerb), V(pb, 0), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, false);
+                            if (runClass == 1) KerbFaces++; else EdgeFaces++;
+                        }
+                        runClass = c; runStart = k / (float)n;
+                    }
+                }
+        }
+
+        /// <summary>0 bare ground, 1 carriageway, 2 sidewalk.</summary>
+        int Classify(Vector2 p)
+        {
+            if (OnAsphalt(p, 0f)) return 1;
+            foreach (int i in Query(walkPolys, walkGrid, p, p)) if (InConvex(walkPolys[i].p, p)) return 2;
+            return 0;
+        }
+
+        /// <summary>Separating-axis test for two convex polygons (touching counts as apart).</summary>
+        static bool Overlap(Vector2[] a, Vector2[] b)
+        {
+            return !Separated(a, b) && !Separated(b, a);
+            static bool Separated(Vector2[] p, Vector2[] q)
+            {
+                for (int i = 0, j = p.Length - 1; i < p.Length; j = i++)
+                {
+                    var d = p[i] - p[j]; float l = d.magnitude;
+                    if (l < 1e-3f) continue;                 // a degenerate edge has no direction (it once hid an overlap)
+                    var n = RoadNet.Right(d / l);            // CCW: outward, unit
+                    float min = float.MaxValue;
+                    foreach (var v in q) min = Mathf.Min(min, Vector2.Dot(n, v - p[j]));
+                    if (min >= -1e-4f) return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>P minus convex C (both CCW): the parts of P outside each edge of C in turn; adds them to `outList`.</summary>
+        static void Subtract(Vector2[] P, Vector2[] C, List<Vector2[]> outList)
+        {
+            var rest = P;
+            for (int i = 0, j = C.Length - 1; i < C.Length; j = i++)
+            {
+                var outside = Clip(rest, C[j], C[i], false);
+                if (outside != null) outList.Add(outside);
+                rest = Clip(rest, C[j], C[i], true);
+                if (rest == null) return;
+            }
+            // what is left lies inside C: dropped
+        }
+
+        static readonly List<Vector2> clipBuf = new List<Vector2>();
+        /// <summary>Convex polygon cut by the line a→b: the part on its left (keepLeft) or right. Null when (almost) empty.</summary>
+        static Vector2[] Clip(Vector2[] p, Vector2 a, Vector2 b, bool keepLeft)
+        {
+            clipBuf.Clear();
+            var d = b - a;
+            float Side(Vector2 v) { float s = d.x * (v.y - a.y) - d.y * (v.x - a.x); return keepLeft ? s : -s; }
+            void Add(Vector2 q) { if (clipBuf.Count == 0 || (q - clipBuf[clipBuf.Count - 1]).sqrMagnitude > 1e-8f) clipBuf.Add(q); }
+            for (int i = 0; i < p.Length; i++)
+            {
+                Vector2 u = p[i], v = p[(i + 1) % p.Length];
+                float su = Side(u), sv = Side(v);
+                if (su >= 0) Add(u);
+                if ((su > 0 && sv < 0) || (su < 0 && sv > 0)) Add(u + (v - u) * (su / (su - sv)));
+            }
+            if (clipBuf.Count > 1 && (clipBuf[0] - clipBuf[clipBuf.Count - 1]).sqrMagnitude <= 1e-8f) clipBuf.RemoveAt(clipBuf.Count - 1);
+            if (clipBuf.Count < 3) return null;
+            var r = clipBuf.ToArray();
+            return Area(r) > 1e-4f ? r : null;
+        }
+
+        /// <summary>Signed area measured from the first vertex (keeps float precision 500 m from the origin).</summary>
+        static float Area(Vector2[] p)
+        {
+            float a = 0; var o = p[0];
+            for (int i = 1; i + 1 < p.Length; i++) { Vector2 u = p[i] - o, v = p[i + 1] - o; a += u.x * v.y - u.y * v.x; }
+            return a / 2;
         }
 
         void Markings(RoadNet.Edge e, float s0, float s1)
@@ -402,18 +783,75 @@ namespace SariDolmus
                     Dash(e, s, s + 3, c, .14f);
             // solid edge lines on major roads
             if (e.Major) { Dash(e, s0 + .5f, s1 - .5f, hw - .35f, .14f); Dash(e, s0 + .5f, s1 - .5f, -hw + .35f, .14f); }
-            // zebras: at junction approaches of major roads / signals, and at tagged mid-block crossings
+            // zebras: at junction approaches of major roads / signals, and at tagged mid-block crossings; each one only
+            // where it runs kerb to kerb on this street's own asphalt (shifted away from the junction a little if the
+            // kerb there is still inside another road, as at shallow merges), never two on top of each other
             var na = Net.Nodes[e.a]; var nb = Net.Nodes[e.b];
-            if (na.edges.Count >= 3 && (e.Major || na.signal || na.crossing)) Zebra(e, s0 + 2f);
-            if (nb.edges.Count >= 3 && (e.Major || nb.signal || nb.crossing)) Zebra(e, s1 - 2f);
-            foreach (var cs in e.crossings) if (cs > s0 + 4 && cs < s1 - 4) Zebra(e, cs);
+            float za = float.NaN, zb = float.NaN;
+            if (na.edges.Count >= 3 && (e.Major || na.signal || na.crossing)) za = ZebraSpot(e, s0, s1, s0 + 2f, 1f, 10f);
+            if (nb.edges.Count >= 3 && (e.Major || nb.signal || nb.crossing)) zb = ZebraSpot(e, s0, s1, s1 - 2f, -1f, 10f);
+            if (!float.IsNaN(za) && !float.IsNaN(zb) && zb - za < 6f) zb = float.NaN;
+            if (!float.IsNaN(za)) Zebra(e, za);
+            if (!float.IsNaN(zb)) Zebra(e, zb);
+            foreach (var cs in e.crossings)
+            {
+                if (cs <= s0 + 4 || cs >= s1 - 4) continue;
+                float z = ZebraSpot(e, s0, s1, cs, 1f, 0f);
+                for (float d = 1; float.IsNaN(z) && d <= 4; d++) { z = ZebraSpot(e, s0, s1, cs + d, 1f, 0f); if (float.IsNaN(z)) z = ZebraSpot(e, s0, s1, cs - d, 1f, 0f); }
+                bool near = false; foreach (var q in Zebras) if ((q.p - RoadNet.PointAt(e, float.IsNaN(z) ? cs : z, out _)).sqrMagnitude < 25f) near = true;
+                if (!float.IsNaN(z) && !near) Zebra(e, z);
+                else ZebrasDropped++;
+            }
         }
 
+        /// <summary>Tests: zebras moved off a kerb that lay in another road / left out (no kerb-to-kerb spot).</summary>
+        public int ZebrasMoved, ZebrasDropped;
+
+        /// <summary>
+        /// First distance from `s` (stepping 1 m along `dir`, at most `reach` m) where a zebra fits: its stripes on this
+        /// edge's strip and on no other asphalt, both ends on a sidewalk (no carriageway just beyond either kerb). NaN: none.
+        /// </summary>
+        float ZebraSpot(RoadNet.Edge e, float s0, float s1, float s, float dir, float reach)
+        {
+            float hw = e.width / 2;
+            for (float d = 0; d <= reach + .01f; d += 1f)
+            {
+                float z = s + dir * d;
+                if (z - 1.6f < s0 || z + 1.6f > s1) break;
+                var p = RoadNet.PointAt(e, z, out var t); var r = RoadNet.Right(t);
+                bool ok = true;
+                for (int side = -1; side <= 1 && ok; side += 2)
+                {
+                    if (OnAsphalt(p + r * side * (hw + .5f), 0f, int.MinValue)) ok = false;           // kerb end in a road
+                    for (int k = -1; k <= 1 && ok; k += 2)
+                        if (OnAsphalt(p + t * 1.5f * k + r * side * (hw - .5f), 0f, e.id)) ok = false;    // stripes over another road
+                }
+                if (ok) { if (d > 0) ZebrasMoved++; return z; }
+            }
+            if (reach > 0) ZebrasDropped++;
+            return float.NaN;
+        }
+
+        /// <summary>A painted line along the edge, left out where it would cross another road's asphalt or a junction fill.</summary>
         void Dash(RoadNet.Edge e, float sa, float sb, float off, float w)
         {
             if (sb - sa < .3f) return;
-            var s = Samples(e, sa, sb);
-            Strip(s, off - w / 2, off + w / 2, .03f, paint, 10f);
+            float run = float.NaN;
+            const float St = .75f;
+            int n = Mathf.Max(1, Mathf.CeilToInt((sb - sa) / St));
+            for (int i = 0; i <= n; i++)
+            {
+                float s = Mathf.Lerp(sa, sb, i / (float)n);
+                var p = RoadNet.PointAt(e, s, out var t) + RoadNet.Right(t) * off;
+                bool free = !OnAsphalt(p, 0f, e.id);
+                if (free && float.IsNaN(run)) run = s;
+                if ((!free || i == n) && !float.IsNaN(run))
+                {
+                    float end = free ? s : Mathf.Max(run, s - St / 2);
+                    if (end - run >= .3f) Strip(Samples(e, run, end), off - w / 2, off + w / 2, .03f, paint, 10f);
+                    run = float.NaN;
+                }
+            }
         }
 
         void Zebra(RoadNet.Edge e, float s)
@@ -819,7 +1257,7 @@ namespace SariDolmus
                     {
                         var p = RoadNet.PointAt(e, s, out var t); var r = RoadNet.Right(t) * side;
                         var at = p + r * (hw + .5f);
-                        if (InsideBuilding(at) || OnCarriageway(at)) continue;   // a lamp once stood in the middle of a road
+                        if (InsideBuilding(at) || OnCarriageway(at) || OnAsphalt(at, .3f)) continue;   // a lamp once stood in the middle of a road
                         var basePos = new Vector3(at.x, Kerb, at.y);
                         var head = basePos + Vector3.up * 6.6f - new Vector3(r.x, 0, r.y) * 1.2f;
                         batch.Add(MeshBatch.Cyl, basePos + Vector3.up * 3.3f, Quaternion.identity, new Vector3(.16f, 3.3f, .16f), pole);
@@ -834,7 +1272,8 @@ namespace SariDolmus
             }
             foreach (var (p, kind, s) in spots)
             {
-                if (InsideBuilding(p) || OnRoad(p, 1.2f) || InTurningCircle(p)) continue;
+                // (OnRoad sees only the nearest street: at a shallow merge a tree stood in the other street's lanes)
+                if (InsideBuilding(p) || OnRoad(p, 1.2f) || InTurningCircle(p) || OnAsphalt(p, 1f)) continue;
                 var prefab = kind == 0 ? plane : kind == 1 ? cypress : kind == 2 ? palm : kind == 3 ? (turunc ?? plane) : (pine ?? plane);
                 if (prefab == null) continue;
                 if (kind == 3) { Turunc++; if (Turunc == 12) SampleTurunc = p; }
@@ -973,11 +1412,7 @@ namespace SariDolmus
             return false;
         }
 
-        bool OnSidewalk(Vector2 p)
-        {
-            var e = Net.Nearest(p, out _, out var lat);
-            return e != null && Mathf.Abs(lat) < e.width / 2 + SW;
-        }
+        bool OnSidewalk(Vector2 p) => OnWalk(p);
 
         /// <summary>Bus spawn: right lane of the longest stretch of the named road, mid-way, facing a→b.</summary>
         public void SpawnOn(string road, out Vector2 pos, out float heading)

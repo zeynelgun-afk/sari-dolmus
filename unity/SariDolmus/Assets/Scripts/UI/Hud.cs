@@ -9,8 +9,71 @@ namespace SariDolmus
     /// </summary>
     public class Hud : MonoBehaviour
     {
-        static string toast; static float toastT;
-        public static void Toast(string s) { toast = s; toastT = 2.4f; }
+        // ---------- subtitles (toasts) ----------
+        // One line on screen at a time with a short queue behind it, so a passenger's sentence is not wiped by the
+        // next message. Display time grows with the length. Urgent short feedback (crash, red-light fine, key
+        // toggles) jumps the queue; the line it interrupts comes back right after it with the time it had left.
+        const int QueueCap = 3;
+        static readonly string[] queue = new string[QueueCap];
+        static readonly float[] queueT = new float[QueueCap];
+        static int queued;
+        static string toast; static float toastT; static bool toastUrgent;
+
+        /// <summary>Reading time: 2.5 s minimum, about 0.06 s per character, at most 7 s.</summary>
+        public static float ToastSeconds(string s) => Mathf.Clamp(1.2f + .06f * s.Length, 2.5f, 7f);
+
+        public static void Toast(string s, bool urgent = false)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            float dur = ToastSeconds(s);
+            if (toastT > 0 && s == toast) { toastT = Mathf.Max(toastT, dur); return; }   // same line again: keep it up
+            for (int i = 0; i < queued; i++) if (queue[i] == s) return;                    // already waiting
+            if (toastT <= 0) { ShowToast(s, dur, urgent); return; }
+            if (urgent)
+            {
+                if (!toastUrgent && toastT > .8f) Enqueue(toast, toastT, front: true);    // resume the interrupted line
+                ShowToast(s, dur, true);
+                return;
+            }
+            Enqueue(s, dur, front: false);
+        }
+
+        static void ShowToast(string s, float dur, bool urgent) { toast = s; toastT = dur; toastUrgent = urgent; }
+
+        static void Enqueue(string s, float dur, bool front)
+        {
+            if (queued == QueueCap)
+            {   // full: an interrupted line pushes out the newest waiting one, a new line the oldest
+                if (front) queued--;
+                else { for (int i = 1; i < queued; i++) { queue[i - 1] = queue[i]; queueT[i - 1] = queueT[i]; } queued--; }
+            }
+            if (front)
+            {
+                for (int i = queued; i > 0; i--) { queue[i] = queue[i - 1]; queueT[i] = queueT[i - 1]; }
+                queue[0] = s; queueT[0] = dur;
+            }
+            else { queue[queued] = s; queueT[queued] = dur; }
+            queued++;
+        }
+
+        static void NextToast()
+        {
+            toast = null; toastUrgent = false;
+            if (queued == 0) return;
+            ShowToast(queue[0], queueT[0], false);
+            for (int i = 1; i < queued; i++) { queue[i - 1] = queue[i]; queueT[i - 1] = queueT[i]; }
+            queue[--queued] = null;
+        }
+
+        public static void TestClearToasts() => ClearToasts();
+        static void ClearToasts() { toast = null; toastT = 0; queued = 0; for (int i = 0; i < QueueCap; i++) queue[i] = null; }
+
+        /// <summary>Tests: the line on screen, how many wait, and the box it was laid out in (HUD units, 720 high).</summary>
+        public static string ToastShown => toastT > 0 ? toast : null;
+        public static int ToastQueued => queued;
+        public static string TestQueued(int i) => i < queued ? queue[i] : null;
+        public static Rect ToastBox;
+        public static int ToastLines;
 
         public Game game;
         Camera mapCam; RenderTexture mapRT, bigRT;   // minimap 512², big map (M) 1024²
@@ -23,6 +86,7 @@ namespace SariDolmus
         public void Init(Game g)
         {
             game = g;
+            ClearToasts();   // statics outlive a scene reload
             mapRT = new RenderTexture(512, 512, 16) { name = "MapRT" };
             bigRT = new RenderTexture(1024, 1024, 16) { name = "MapRTBig" };
             var go = new GameObject("MapCamera");
@@ -54,7 +118,8 @@ namespace SariDolmus
             title = new GUIStyle(GUI.skin.label) { fontSize = 46, fontStyle = FontStyle.Bold, normal = { textColor = Ink } };
             body = new GUIStyle(GUI.skin.label) { fontSize = 16, wordWrap = true, normal = { textColor = new Color(.24f, .25f, .28f) } };
             mission = new GUIStyle(GUI.skin.label) { fontSize = 22, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-            toastS = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Ink } };
+            toastS = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = true, clipping = TextClipping.Overflow, normal = { textColor = Ink } };
+            lineS = new GUIStyle(small) { wordWrap = false, clipping = TextClipping.Overflow };
             btn = new GUIStyle(GUI.skin.button) { fontSize = 24, fontStyle = FontStyle.Bold };
             btn.normal.textColor = Y; btn.hover.textColor = Y;
             btn.normal.background = Solid(Ink); btn.hover.background = Solid(new Color(.2f, .22f, .26f));
@@ -67,6 +132,7 @@ namespace SariDolmus
         void LateUpdate()
         {
             if (toastT > 0) toastT -= Time.unscaledDeltaTime;
+            if (toastT <= 0 && queued > 0) NextToast();
             var b = game.bus;
             bool full = game.MapOpen;
             mapCam.orthographicSize = full ? (Game.Osm && RoadNet.Current != null ? RoadNet.Current.Half + 40 : City.T / 2 + 30) : 70;
@@ -175,12 +241,22 @@ namespace SariDolmus
             // real map: the stop's street under the arrow ("80. Yıl Caddesi · yolcu al")
             if (!string.IsNullOrEmpty(m.Target.name))
             {
-                string line = m.Target.name + (m.Pickup ? " · yolcu al" : " · yolcu indir");
-                Box(new Rect(c.x - 150, c.y + 60, 300, 26), new Color(.11f, .12f, .14f, .78f));
-                GUI.Label(new Rect(c.x - 150, c.y + 61, 300, 24), line, navName ??= new GUIStyle(navS) { fontSize = 15 });
+                // built and measured only when the target changes ("Şehit Jandarma Sefa İzbudak Sokak · yolcu indir"
+                // is ~400 px: it ran out of the old fixed 300 px box)
+                navName ??= new GUIStyle(navS) { fontSize = 15, wordWrap = false, clipping = TextClipping.Overflow };
+                if (!ReferenceEquals(m.Target.name, navFor) || m.Pickup != navPickup)
+                {
+                    navFor = m.Target.name; navPickup = m.Pickup;
+                    navLine = navFor + (navPickup ? " · yolcu al" : " · yolcu indir");
+                    measureC.text = navLine; navLineW = Mathf.Max(300, navName.CalcSize(measureC).x + 24);
+                }
+                float lw = Mathf.Min(navLineW, W - 40);
+                Box(new Rect(c.x - lw / 2, c.y + 60, lw, 26), new Color(.11f, .12f, .14f, .78f));
+                GUI.Label(new Rect(c.x - lw / 2, c.y + 61, lw, 24), navLine, navName);
             }
         }
         GUIStyle navName, mapLegend;
+        string navFor, navLine; bool navPickup; float navLineW;
         static string RouteKm(float m) => m < 1000 ? Mathf.RoundToInt(m / 10) * 10 + " m" : (m / 1000f).ToString("F1") + " km";
 
         /// <summary>Indicator tell-tales above the speedometer: green arrows flashing with the lamps (Q / E / F).</summary>
@@ -229,9 +305,15 @@ namespace SariDolmus
             GUI.Label(new Rect(132, 34, 100, 40), m.Aboard + "/" + Mission.Cap, big);
             if (game.Started) GUI.Label(new Rect(16, 78, 220, 20), "B: Sanayi (mağaza)", small);
             var online = Online.Instance;
-            if (online != null && online.HudLine.Length > 0) GUI.Label(new Rect(16, 96, 420, 20), online.HudLine, small);
+            // both lines are as wide as their text (measured only when it changes): five 16-letter driver names ran
+            // past the old 420 px online line, a long name past the 220 px voice box
+            if (online != null && online.HudLine.Length > 0) GUI.Label(new Rect(16, 96, Mathf.Min(W - 250, Measure(online.HudLine, ref onlineTxt, ref onlineW, lineS)), 20), online.HudLine, lineS);
             var voice = VoiceChat.Instance;
-            if (voice != null && voice.Line.Length > 0) { Box(new Rect(14, 116, 220, 26), Y); GUI.Label(new Rect(22, 118, 210, 22), voice.Line, small); }
+            if (voice != null && voice.Line.Length > 0)
+            {
+                float vw = Mathf.Max(206, Measure(voice.Line, ref voiceTxt, ref voiceW, lineS));
+                Box(new Rect(14, 116, vw + 14, 26), Y); GUI.Label(new Rect(22, 118, vw, 22), voice.Line, lineS);
+            }
 
             // mission
             string mt = m.Pickup ? "Yeşil durağa git, yolcu al" : "Turuncu durakta yolcuları indir";
@@ -276,14 +358,11 @@ namespace SariDolmus
             if (kmh != lastKmh) { lastKmh = kmh; kmhText = kmh.ToString(); }
             GUI.Label(new Rect(W - 164, H - 114, 142, 60), kmhText, speedS);
             GUI.Label(new Rect(W - 164, H - 58, 142, 24), "km/s", unitS);
-            GUI.Label(new Rect(W - 188, H - 140, 170, 20), "Kalite: " + QualityMenu.Label + " (G)", small);
+            // "Kalite: Otomatik: Yüksek (G)" did not fit the old 170 px box: right-aligned to the speedometer edge
+            string ql = QualityMenu.Label;
+            if (!ReferenceEquals(ql, qualityFor)) { qualityFor = ql; qualityText = "Kalite: " + ql + " (G)"; }
+            GUI.Label(new Rect(W - 318, H - 140, 300, 20), qualityText, qualityS ??= new GUIStyle(lineS) { alignment = TextAnchor.UpperRight });
             SignalArrows(W, H);
-
-            if (toastT > 0 && !string.IsNullOrEmpty(toast))
-            {
-                float tw = 420; Box(new Rect(W / 2 - tw / 2, H - 80, tw, 48), Y);
-                GUI.Label(new Rect(W / 2 - tw / 2, H - 80, tw, 48), toast, toastS);
-            }
 
             if (game.Started && !game.Paused) settingsOpen = false;   // leaving the menu closes the settings page
             if (!game.Started) Dialog("Sarı Dolmuş",
@@ -303,12 +382,52 @@ namespace SariDolmus
                 "Yeniden başla", () => game.Restart(), W);
             else if (game.Paused) Dialog("Durduruldu", "Oyun donduruldu. Esc ya da aşağıdaki düğmeyle devam et.", "Devam et", () => game.SetPaused(false), W, withCode: true);
 
-            if (toastT > 0 && !string.IsNullOrEmpty(toast) && (!game.Started || game.Paused))   // cheat feedback over the menus
-            {
-                float tw = 420; Box(new Rect(W / 2 - tw / 2, H - 80, tw, 48), Y);
-                GUI.Label(new Rect(W / 2 - tw / 2, H - 80, tw, 48), toast, toastS);
-            }
+            DrawToast(W, H);   // last: over the menus too (cheat feedback)
         }
+
+        // ---------- subtitle box: sized to its text, laid out only when the text or the HUD width changes ----------
+        readonly GUIContent toastC = new GUIContent(), measureC = new GUIContent();
+        string toastLaid; float toastLaidW; Rect toastTextR;
+        string onlineTxt, voiceTxt, qualityFor, qualityText = "";
+        float onlineW, voiceW;
+        GUIStyle lineS, qualityS;
+
+        void DrawToast(float W, float H)
+        {
+            if (toastT <= 0 || string.IsNullOrEmpty(toast)) return;
+            if (!ReferenceEquals(toast, toastLaid) || W != toastLaidW) LayoutToast(W, H);
+            Box(ToastBox, Y);
+            GUI.Label(toastTextR, toast, toastS);
+        }
+
+        /// <summary>One line as wide as the text; longer text wraps inside ~70 % of the screen (clear of the
+        /// speedometer) and the box grows to the wrapped height.</summary>
+        void LayoutToast(float W, float H)
+        {
+            toastLaid = toast; toastLaidW = W;
+            const float padX = 20, padY = 9;
+            float maxW = Mathf.Max(320, Mathf.Min(W * .7f, W - 2 * 190));
+            toastC.text = toast;
+            float one = toastS.CalcSize(toastC).x + 2 * padX + 4;   // CalcSize ignores wrapping: the single-line width
+            float w = Mathf.Clamp(one, 200, maxW);
+            float textH = toastS.CalcHeight(toastC, w - 2 * padX);
+            float h = Mathf.Max(48, textH + 2 * padY);
+            ToastBox = new Rect(W / 2 - w / 2, H - 32 - h, w, h);
+            toastTextR = new Rect(ToastBox.x + padX, ToastBox.y + padY, w - 2 * padX, h - 2 * padY);
+            ToastLines = Mathf.Max(1, Mathf.RoundToInt(textH / Mathf.Max(1, toastS.lineHeight)));
+        }
+
+        /// <summary>Width of a one-line label, recomputed only when its text changes.</summary>
+        float Measure(string s, ref string last, ref float w, GUIStyle st)
+        {
+            if (!ReferenceEquals(s, last)) { last = s; measureC.text = s; w = st.CalcSize(measureC).x + 6; }
+            return w;
+        }
+
+        /// <summary>Tests: width of a text in the mission-bar style (the bar is 420 wide).</summary>
+        public float MissionTextWidth(string s) { if (mission == null) return -1; measureC.text = s; return mission.CalcSize(measureC).x; }
+        /// <summary>Tests: width of the street line under the nav arrow.</summary>
+        public float NavLineWidth(string s) { if (navName == null) return -1; measureC.text = s; return navName.CalcSize(measureC).x; }
 
         // ---------- driver name (start screen) ----------
         /// <summary>Space/Enter may start the game: a driver name is set and no text field has the focus.</summary>
@@ -339,9 +458,9 @@ namespace SariDolmus
             if (c == "123" || c == "hileolsun123")
             {
                 game.mission.Money += CheatMoney;
-                Toast("Hile kodu: kasaya +10.000 TL");
+                Toast("Hile kodu: kasaya +10.000 TL", urgent: true);
             }
-            else if (c.Length > 0) Toast("Kod geçersiz");
+            else if (c.Length > 0) Toast("Kod geçersiz", urgent: true);
             code = "";
         }
 

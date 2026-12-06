@@ -18,7 +18,7 @@ namespace SariDolmus
         {
             var args = System.Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == "-sdShots")
+                if (args[i] == "-sdShots" || (args[i] == "-sdSweep" && System.Array.IndexOf(args, "-sdShots") < 0))
                 {
                     var go = new GameObject("AutoShot");
                     go.AddComponent<AutoShot>().dir = args[i + 1];
@@ -32,6 +32,26 @@ namespace SariDolmus
             Game game = null;
             while ((game = FindAnyObjectByType<Game>()) == null) yield return null;
             yield return Wait(1f);
+            string sweepDir = Arg("-sdSweep");
+            if (sweepDir != null)
+            {   // map sweep: top-down tiles of the real map, then quit (no other tests)
+                if (!Game.Osm)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(Game.OsmScene);
+                    yield return null;
+                    while ((game = FindAnyObjectByType<Game>()) == null || !Game.Osm) yield return null;
+                    yield return Wait(1f);
+                }
+                yield return Sweep(game, sweepDir);
+                Quit(); yield break;
+            }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdMirrorsOnly") >= 0)
+            {   // quick check: mirrors from the cab + subtitle layout, then quit
+                game.StartGame(); yield return Wait(1f);
+                yield return SubtitleTest(game);
+                yield return MirrorShots(game, "mirrors");
+                Quit(); yield break;
+            }
             yield return ScreenWithHud("00_menu_start");   // IMGUI is only in the real back buffer, not in Shot()
             Log($"vehicle: {game.bus.Spec.Name} electric={game.bus.Spec.Electric} mass={game.bus.Mass:F0} kg model={(game.bus.model.body != null && game.bus.model.steeringWheel != null ? "ok" : "MISSING")} seats={game.bus.model.seats.Count} (expect 14)");
             game.StartGame();
@@ -117,7 +137,7 @@ namespace SariDolmus
                 var o = Online.Instance; float up = Time.realtimeSinceStartup;
                 Log($"online rx: {o.RxMessages} msgs, {o.RxCalls} receive calls, {o.RxBytes / 1024} KB in {up:F0} s; peers={o.PeerCount}");
                 yield return MeasureGc("gc at rest, online on");
-                foreach (var vp in FindObjectsByType<VoicePlayback>()) Destroy(vp);
+                foreach (var vp in FindObjectsByType<VoicePlayback>()) Destroy(vp.gameObject);   // its own "Voice" child with the AudioSource
                 yield return MeasureGc("gc at rest, voice playback removed");
                 o.SetEnabled(false);
                 yield return MeasureGc("gc at rest, online off");
@@ -510,6 +530,8 @@ namespace SariDolmus
             int maxDeg = 0; RoadNet.Node hub = null;
             foreach (var n in net.Nodes) if (n.edges.Count > maxDeg || (n.signal && hub != null && !hub.signal && n.edges.Count >= 3)) { maxDeg = n.edges.Count; hub = n; }
             Log($"osm roads vs buildings: buildings left out of the lanes={oc.SkippedBuildings} side streets without parking strip={net.ParkingDropped} dead ends joined={oc.Map.DeadEndsJoined} turning circles={oc.TurningCircles} stop colliders={StopModel.StopColliders}");
+            Log($"osm kerbs: sidewalk cut off the carriageway={oc.WalkCutArea:F0} m² sidewalk pieces={oc.WalkPieces} kerb faces={oc.KerbFaces} edge faces={oc.EdgeFaces} " +
+                $"junction/bend fills={oc.JointFills} outer-bend arcs={oc.ReflexJoints} short-link spikes filled={oc.SpikesFilled} zebras moved={oc.ZebrasMoved} left out={oc.ZebrasDropped}");
             Log($"osm map: nodes={net.Nodes.Count} edges={net.Edges.Count} buildings={oc.BuildingPolys.Count} windows={oc.Windows} balconies={oc.BalconyCount} " +
                 $"trees={oc.Trees} lamps={oc.Lamps} zebras={oc.Zebras.Count} stops={game.mission.Stops.Count} signs={CityBuilder.ShopSigns.Count}");
             Log($"osm bus start ({bus.X:F1}, {bus.Z:F1}) H={bus.H:F2}; target stop '{game.mission.Target.name}' at ({game.mission.Target.px:F0}, {game.mission.Target.pz:F0}); İTİMAT 4 line stops={game.mission.LineStops} of {game.mission.Stops.Count}");
@@ -519,6 +541,8 @@ namespace SariDolmus
             rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.5f);
             yield return Shot(game, "osm_02_driver");
             Log($"windscreen from the cab: mean brightness {lastShotWindscreen:F0} (expect > 70; ~38 when the rain layer drew black)");
+            yield return MirrorShots(game, "osm_30_mirror");
+            yield return SubtitleTest(game);
             rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 3.5f); yield return Wait(1f);
             yield return Shot(game, "osm_03_top");
             rig.mode = CameraRig.Chase; rig.SetOrbit(-1.2f, .3f, 1.3f); yield return Wait(1.2f);
@@ -557,6 +581,7 @@ namespace SariDolmus
                 yield return MeasureFrames($"osm perf Düşük, {treeR.Count} tree renderers without shadows");
                 foreach (var r in treeR) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             }
+            yield return PerfHeadroom(game);
             QualityMenu.SetMode(2);
             QualitySettings.vSyncCount = vs; Application.targetFrameRate = tfr;
             Inp.Auto = default; Inp.Auto.brake = true; yield return Wait(2f); Inp.Auto = default;
@@ -786,6 +811,210 @@ namespace SariDolmus
             yield return Shot(game, "20_people");
             foreach (var p in lineup) Destroy(p.gameObject);
             rig.SetOrbit(0, .58f, 1);
+        }
+
+        static string Arg(string name)
+        {
+            var a = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(a, name);
+            return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
+        }
+
+        /// <summary>
+        /// Real map, van stopped: Yüksek with its pixel budget vs larger budgets up to native (how much headroom has
+        /// this GPU?), the mirrors' cost from the driver's seat (on / off), and the vsync cadence of this display.
+        /// </summary>
+        IEnumerator PerfHeadroom(Game game)
+        {
+            var rig = game.rig;
+            Inp.Auto = default; Inp.Auto.brake = true; yield return Wait(2f);
+            rig.mode = CameraRig.Chase; rig.SetOrbit(0, .45f, 1f);
+            foreach (float mul in new[] { 1f, 1.6f, 100f })
+            {
+                QualityMenu.HighBudgetMul = mul; QualityMenu.SetMode(1); yield return Wait(.8f);
+                yield return MeasureFrames($"osm perf stopped Yüksek budget x{mul:F1} (render scale {QualityMenu.RenderScale:F2}, {Mathf.RoundToInt(Screen.width * QualityMenu.RenderScale)}x{Mathf.RoundToInt(Screen.height * QualityMenu.RenderScale)})");
+            }
+            QualityMenu.HighBudgetMul = 1f; QualityMenu.SetMode(1); yield return Wait(.5f);
+            rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.8f);
+            int r0 = Mirrors.Renders;
+            yield return MeasureFrames("osm perf stopped Yüksek driver's seat, mirrors on");
+            Log($"mirror renders during that: {Mirrors.Renders - r0}");
+            Mirrors.Enabled = false; yield return Wait(.5f);
+            yield return MeasureFrames("osm perf stopped Yüksek driver's seat, mirrors off");
+            Mirrors.Enabled = true;
+            // the display's vsync cadence (the automatic quality judges 4 s windows of this)
+            int vs = QualitySettings.vSyncCount, tfr = Application.targetFrameRate;
+            foreach (int v in new[] { 1, 2 })
+            {
+                QualitySettings.vSyncCount = v; Application.targetFrameRate = 60; yield return Wait(.5f);
+                yield return MeasureFrames($"osm capped vSyncCount={v} (display {Screen.currentResolution.refreshRateRatio.value:F0} Hz)");
+            }
+            QualitySettings.vSyncCount = vs; Application.targetFrameRate = tfr;
+            rig.mode = CameraRig.Chase; Inp.Auto = default;
+        }
+
+        /// <summary>
+        /// Mirrors from the driver's seat: the normal view (left mirror at its edge), then a glance at each mirror;
+        /// the three mirror textures are also saved as PNG (sRGB) with their mean brightness (black = broken).
+        /// </summary>
+        IEnumerator MirrorShots(Game game, string prefix)
+        {
+            var rig = game.rig; var mi = game.mirrors;
+            if (mi == null) { Log("mirrors: MISSING"); yield break; }
+            rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.6f);
+            Log($"mirrors: live={mi.Live} renders={Mirrors.Renders} on screen (normal view) centre={mi.TestOnScreen(0)} left={mi.TestOnScreen(1)} right={mi.TestOnScreen(2)}");
+            yield return Shot(game, prefix + "_0_cab");
+            yield return MeasureGc("gc driver's seat, mirrors live");
+            string[] names = { "centre", "left", "right" };
+            for (int i = 0; i < 3; i++)
+            {
+                // turn the head towards the glass (CameraRig: pitch = 10° + (el - .58) · 57°, yaw in radians)
+                rig.SetOrbit(mi.Azimuth(i) * Mathf.Deg2Rad * .85f, .58f + (-mi.Elevation(i) - 10f) / 57f, 1); yield return Wait(.5f);
+                yield return Shot(game, $"{prefix}_{i + 1}_{names[i]}");
+                var rt = mi.TestRender(i);
+                Log($"mirror {names[i]}: {rt.width}x{rt.height} mean={SaveRTsRGB(rt, $"{prefix}_rt_{names[i]}"):F3} (sRGB 0..1, expect > 0.05: not black) az={mi.Azimuth(i):F0} el={mi.Elevation(i):F0}");
+            }
+            rig.mode = CameraRig.Chase; yield return Wait(.3f);
+            Log($"mirrors outside: live={mi.Live} (expect False: chrome)");
+            rig.SetOrbit(0, .58f, 1);
+        }
+
+        /// <summary>HDR render texture → sRGB PNG; returns the mean brightness.</summary>
+        float SaveRTsRGB(RenderTexture rt, string name)
+        {
+            var prev = RenderTexture.active; RenderTexture.active = rt;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBAFloat, false, true);
+            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply();
+            RenderTexture.active = prev;
+            var px = tex.GetPixels(); float sum = 0;
+            var o = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+            var op = new Color[px.Length];
+            for (int i = 0; i < px.Length; i++)
+            {
+                var c = px[i];
+                c = new Color(Mathf.LinearToGammaSpace(Mathf.Clamp01(c.r)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.g)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.b)), 1);
+                op[i] = c; sum += (c.r + c.g + c.b) / 3f;
+            }
+            o.SetPixels(op); o.Apply();
+            File.WriteAllBytes(Path.Combine(dir, name + ".png"), o.EncodeToPNG());
+            Destroy(tex); Destroy(o);
+            return sum / Mathf.Max(1, px.Length);
+        }
+
+        /// <summary>
+        /// Subtitles: box size, lines and time for the longest strings in the code (HUD units, 720 high), the queue
+        /// (duplicates collapse, cap 3, an urgent line jumps ahead and the interrupted one resumes), a full-window
+        /// screenshot with the longest line, and the widths of the other HUD lines that used to clip.
+        /// </summary>
+        IEnumerator SubtitleTest(Game game)
+        {
+            var hud = FindAnyObjectByType<Hud>();
+            string[] lines =
+            {
+                "3 yolcu indi · \"Ellerine sağlık kaptan, rahat geldik!\" +15 TL bahşiş",
+                "4 yolcu bindi · ücretler elden ele öne geldi: +132 TL",
+                "Yolcu: Şehit Jandarma Sefa İzbudak Sokak durağında inecek var!",
+                "Yolcu: \"Nerede kaldın kaptan, yarım saattir bekliyorum!\"",
+                "Yolcu arkandan seslendi: \"Hay aksi, bu da durmadı!\"",
+                "Dikkat! Çarptın.",
+            };
+            foreach (var s in lines)
+            {
+                Hud.TestClearToasts(); Hud.Toast(s); yield return null; yield return null;
+                Log($"subtitle: {s.Length} chars → box {Hud.ToastBox.width:F0}x{Hud.ToastBox.height:F0} ({Hud.ToastLines} lines), {Hud.ToastSeconds(s):F1} s, HUD width {Screen.width / (Screen.height / 720f):F0}: \"{s}\"");
+            }
+            Hud.TestClearToasts(); Hud.Toast(lines[2]); yield return RealWait(.3f);
+            yield return ScreenWithHud("00e_subtitle_long");
+            Hud.TestClearToasts();
+            Hud.Toast(lines[0]); Hud.Toast(lines[1]); Hud.Toast(lines[1]); Hud.Toast(lines[3]); Hud.Toast(lines[4]);
+            int q1 = Hud.ToastQueued; string s1 = Hud.ToastShown;
+            Hud.Toast(lines[5], urgent: true);
+            Log($"subtitle queue: after 5 toasts (one duplicate) shown=\"{s1}\" queued={q1} (expect the first line, 3); urgent → shown=\"{Hud.ToastShown}\" queued={Hud.ToastQueued} next=\"{Hud.TestQueued(0)}\" (expect Dikkat…, 3, the interrupted first line next)");
+            Hud.TestClearToasts();
+            if (hud != null)
+            {
+                Log($"hud widths: mission bar texts {hud.MissionTextWidth("Turuncu durakta yolcuları indir"):F0} / {hud.MissionTextWidth("Yeşil durağa git, yolcu al"):F0} (bar 420); " +
+                    $"nav line \"Şehit Jandarma Sefa İzbudak Sokak · yolcu indir\" {hud.NavLineWidth("Şehit Jandarma Sefa İzbudak Sokak · yolcu indir"):F0} (old box 300)");
+            }
+        }
+
+        // ---------- map sweep (-sdSweep <dir>) ----------
+        /// <summary>
+        /// Top-down orthographic tiles of the real map for checking road / kerb geometry by eye: 100 m tiles every
+        /// 85 m (15 m overlap), 1600 px (6 cm per pixel), north (+z) up, daylight, no fog, no post effects, no shadows,
+        /// moving traffic, people and (unless -sdSweepTrees) trees hidden; buildings stay. Tiles without any road are
+        /// skipped. Files: tile_x+0123_z-0456.png (tile centre in metres, the game's coordinates) and index.txt.
+        /// </summary>
+        IEnumerator Sweep(Game game, string outDir)
+        {
+            Directory.CreateDirectory(outDir);
+            var net = RoadNet.Current; var oc = game.osmCity;
+            const float Tile = 100f, Step = 85f; const int Px = 1600;
+            float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            foreach (var n in net.Nodes) { x0 = Mathf.Min(x0, n.p.x); x1 = Mathf.Max(x1, n.p.x); z0 = Mathf.Min(z0, n.p.y); z1 = Mathf.Max(z1, n.p.y); }
+            // road samples every 5 m with their names: which tiles have roads, and the index's street list
+            var samples = new System.Collections.Generic.List<(Vector2 p, string name)>();
+            foreach (var e in net.Edges)
+                for (int i = 0; i + 1 < e.pts.Length; i++)
+                {
+                    float len = (e.pts[i + 1] - e.pts[i]).magnitude; int k = Mathf.Max(1, Mathf.CeilToInt(len / 5f));
+                    for (int j = 0; j <= k; j++) samples.Add((Vector2.Lerp(e.pts[i], e.pts[i + 1], j / (float)k), string.IsNullOrEmpty(e.name) ? "(isimsiz " + e.kind + ")" : e.name));
+                }
+
+            var atm = game.atmosphere;
+            atm.SetSeason(Atmosphere.Season.Summer, true); atm.SetTime(Atmosphere.TimeOfDay.Day, true); atm.SetWeather(Atmosphere.Weather.Overcast, true);
+            atm.wetness = 0; atm.snow = 0;
+            bool trees = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweepTrees") >= 0;
+            int hiddenTrees = 0;
+            if (!trees) foreach (Transform t in oc.transform) if (t.name.StartsWith("Tree_") && t.gameObject.activeSelf) { t.gameObject.SetActive(false); hiddenTrees++; }
+            game.traffic.gameObject.SetActive(false); game.pedestrians.gameObject.SetActive(false);
+            yield return Wait(1f);
+
+            var go = new GameObject("SweepCamera");
+            var cam = go.AddComponent<Camera>();
+            cam.enabled = false; cam.cameraType = CameraType.Reflection;   // URP: no render scale / upscaler / TAA
+            cam.orthographic = true; cam.orthographicSize = Tile / 2; cam.aspect = 1;
+            cam.nearClipPlane = 1; cam.farClipPlane = 500;
+            cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(.25f, .05f, .25f);   // purple = nothing there
+            cam.cullingMask = ~((1 << 30) | (1 << 31));
+            cam.allowMSAA = false; cam.useOcclusionCulling = false;
+            var data = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(cam);
+            data.renderPostProcessing = false; data.renderShadows = false;
+            data.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
+            var rt = new RenderTexture(Px, Px, 24, RenderTextureFormat.ARGB32) { name = "SweepRT", antiAliasing = 1 };
+            rt.Create();
+            cam.targetTexture = rt;
+            var req = new UnityEngine.Rendering.Universal.UniversalRenderPipeline.SingleCameraRequest { destination = rt };
+            var tex = new Texture2D(Px, Px, TextureFormat.RGB24, false);
+            var index = new System.Text.StringBuilder();
+            index.AppendLine($"# Huzurevleri map sweep: {Tile:F0} m tiles every {Step:F0} m, {Px} px ({Tile / Px * 100:F1} cm/px), north (+z) up, east (+x) right.");
+            index.AppendLine("# File names: tile centre in game metres (x = east, z = north; origin = map centre). Trees " + (trees ? "shown" : $"hidden ({hiddenTrees})") + ", traffic and people hidden, no fog / shadows / post.");
+            index.AppendLine("# file\tcentre_x\tcentre_z\tstreets");
+            int written = 0, skipped = 0;
+            var names = new System.Collections.Generic.SortedSet<string>();
+            for (float cz = z1 - Tile / 2 + 10; cz > z0 - Tile / 2 + 10 - Step; cz -= Step)
+                for (float cx = x0 + Tile / 2 - 10; cx < x1 + Tile / 2 - 10 + Step; cx += Step)
+                {
+                    names.Clear();
+                    foreach (var (p, nm) in samples)
+                        if (Mathf.Abs(p.x - cx) < Tile / 2 && Mathf.Abs(p.y - cz) < Tile / 2) names.Add(nm);
+                    if (names.Count == 0) { skipped++; continue; }
+                    go.transform.SetPositionAndRotation(new Vector3(cx, 300f, cz), Quaternion.Euler(90, 0, 0));
+                    bool fog = RenderSettings.fog; RenderSettings.fog = false;
+                    UnityEngine.Rendering.RenderPipeline.SubmitRenderRequest(cam, req);
+                    RenderSettings.fog = fog;
+                    var prev = RenderTexture.active; RenderTexture.active = rt;
+                    tex.ReadPixels(new Rect(0, 0, Px, Px), 0, 0); tex.Apply();
+                    RenderTexture.active = prev;
+                    string file = $"tile_x{Mathf.RoundToInt(cx):+0000;-0000}_z{Mathf.RoundToInt(cz):+0000;-0000}.png";
+                    File.WriteAllBytes(Path.Combine(outDir, file), tex.EncodeToPNG());
+                    index.Append(file).Append('\t').Append(Mathf.RoundToInt(cx)).Append('\t').Append(Mathf.RoundToInt(cz)).Append('\t').AppendLine(string.Join(", ", names));
+                    written++;
+                    yield return null;   // keep the window responsive
+                }
+            File.WriteAllText(Path.Combine(outDir, "index.txt"), index.ToString());
+            Log($"sweep: {written} tiles written, {skipped} without roads skipped, map nodes x {x0:F0}..{x1:F0} z {z0:F0}..{z1:F0}, trees hidden={hiddenTrees} → {outDir}");
+            cam.targetTexture = null; Destroy(rt); Destroy(tex); Destroy(go);
         }
 
         static IEnumerator RealWait(float s) { float r0 = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - r0 < s) yield return null; }

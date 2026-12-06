@@ -263,8 +263,6 @@ namespace SariDolmus
         }
 
         // ---------- switching ----------
-        static readonly string[] TimeNames = { "Gündüz", "Gün batımı", "Gece", "Dolunaylı gece" };
-        static readonly string[] WeatherNames = { "Bulutlu", "Yağmurlu", "Karlı", "Rüzgârlı", "Fırtına: yağmur ve rüzgâr", "Güneşli" };
         public static readonly string[] SeasonNames = { "İlkbahar", "Yaz", "Sonbahar", "Kış" };
         static readonly Weather[] KeyOrder = { Weather.Overcast, Weather.Sunny, Weather.Rain, Weather.Snow, Weather.Windy, Weather.Storm };
         const float ManualBlend = 2.5f, AutoBlend = 25f;
@@ -274,7 +272,7 @@ namespace SariDolmus
         public void SetTime(TimeOfDay t, bool instant = false)
         {
             timeOfDay = t; timeTimer = Phase(TimeLength(t));
-            Retarget(instant ? 0 : ManualBlend); Hud.Toast(TimeNames[(int)t]);
+            Retarget(instant ? 0 : ManualBlend);   // no on-screen text: the sky itself shows the change
         }
         public void CycleWeather() => SetWeather(KeyOrder[(System.Array.IndexOf(KeyOrder, weather) + 1) % KeyOrder.Length]);
         /// <summary>Old API (tests): rain on/off.</summary>
@@ -282,7 +280,7 @@ namespace SariDolmus
         public void SetWeather(Weather w, bool instant = false)
         {
             weather = w; weatherTimer = Phase(1f);
-            ApplyWeather(instant); Retarget(instant ? 0 : ManualBlend); Hud.Toast(WeatherNames[(int)w]);
+            ApplyWeather(instant); Retarget(instant ? 0 : ManualBlend);
         }
         public void SetSeason(Season s, bool instant = false)
         {
@@ -463,7 +461,7 @@ namespace SariDolmus
                 var next = timeOfDay == TimeOfDay.Day ? TimeOfDay.Sunset
                          : timeOfDay == TimeOfDay.Sunset ? (Random.value < .3f ? TimeOfDay.FullMoon : TimeOfDay.Night) : TimeOfDay.Day;
                 timeOfDay = next; timeTimer = Phase(TimeLength(next));
-                Retarget(AutoBlend); Hud.Toast(TimeNames[(int)next]);
+                Retarget(AutoBlend);
             }
             var mode = GameSettings.Season;
             if (mode != GameSettings.SeasonMode.Auto)
@@ -480,7 +478,7 @@ namespace SariDolmus
             {
                 weatherTimer = Phase(1f);
                 var w = PickWeather(season);
-                if (w != weather) { weather = w; ApplyWeather(false); Retarget(AutoBlend); Hud.Toast(WeatherNames[(int)w]); }
+                if (w != weather) { weather = w; ApplyWeather(false); Retarget(AutoBlend); }
             }
         }
 

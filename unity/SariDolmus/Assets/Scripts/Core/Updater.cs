@@ -34,7 +34,7 @@ namespace SariDolmus
             if (Application.isEditor || string.IsNullOrEmpty(GameVersion.UpdateRepo) || !GameSettings.CheckUpdates) yield break;
             // the update asset is the Windows setup exe; other players (Linux) are updated by rebuilding
             if (Application.platform != RuntimePlatform.WindowsPlayer) yield break;
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-sdShots") >= 0) yield break;
+            if (GameSettings.IsTest) yield break;   // -sdShots / -sdSweep
             using (var req = UnityWebRequest.Get("https://api.github.com/repos/" + GameVersion.UpdateRepo + "/releases/latest"))
             {
                 req.SetRequestHeader("User-Agent", "SariDolmus-Updater");
