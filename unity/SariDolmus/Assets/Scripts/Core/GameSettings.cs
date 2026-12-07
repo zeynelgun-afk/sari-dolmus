@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.7.1";
+        public const string Current = "0.7.2";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }
@@ -37,6 +37,12 @@ namespace SariDolmus
         /// <summary>Vehicle: 0 Karsan J10 (diesel dolmuş), 1 Karsan e-JEST (electric). Bought and chosen in the shop
         /// (Shop owns the ownership flags); read at scene start (VehicleSpec.Current). Tests: -sdVehicle EJest.</summary>
         public static int Vehicle { get => Mathf.Clamp(Get("Vehicle", 0), 0, VehicleSpec.All.Length - 1); set => Set("Vehicle", value); }
+        /// <summary>Master volume 0..100 % (AudioListener.volume; VoiceChat's ducking multiplies it).</summary>
+        public static float MasterVolume { get => Mathf.Clamp(Get("MasterVol", 100), 0, 100) / 100f; set => Set("MasterVol", Mathf.RoundToInt(Mathf.Clamp01(value) * 100)); }
+        /// <summary>Street ambience 0..100 % (city hum, gulls, crickets, distant honks); 0 = silent.</summary>
+        public static float AmbienceVolume { get => Mathf.Clamp(Get("AmbVol", 60), 0, 100) / 100f; set => Set("AmbVol", Mathf.RoundToInt(Mathf.Clamp01(value) * 100)); }
+        /// <summary>First-play tips already shown (bit per Hints.Tip); kept across sessions.</summary>
+        public static int HintsSeen { get => Get("Hints", 0); set => Set("Hints", value); }
         /// <summary>Tests open their scene themselves (BatchTools.PlaySnapshots -sdMap); never switch it.</summary>
         public static bool IsTest => Test;
 

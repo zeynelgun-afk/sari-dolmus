@@ -152,6 +152,84 @@ namespace SariDolmus
             if (on == treeShadows) return;
             treeShadows = on;
             foreach (var r in treeRenderers) if (r != null) r.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            for (int i = 0; i < camHidden.Count; i++) HideTree(camHidden[i].tree, true);   // keep the camera's hidden crowns hidden
+        }
+
+        // ---------- crowns in front of the chase camera (2026-12-07) ----------
+        // At the start the chase camera sat inside a street tree's crown (half the screen leaves, "00b_hud_driving").
+        // A trunk right on the line to the van counts too.
+        // Pulling the camera in did not help (the boulevard trees stand right next to the lanes). Instead a crown that
+        // the camera is inside of, or that hangs across the line from the camera to the van, is hidden while it does:
+        // its renderers switch to "shadows only" (the shade on the road stays), or off when tree shadows are off (Düşük).
+        struct Crown { public float x, z, r, y0, y1, tx, tz; public Renderer[] rs; }
+        Crown[] crowns;
+        readonly List<(int tree, float until)> camHidden = new List<(int, float)>();
+        /// <summary>Tests: crowns hidden for the camera right now.</summary>
+        public int CameraHiddenTrees => camHidden.Count;
+
+        void BuildCrowns()
+        {
+            crowns = new Crown[trees.Count];
+            for (int i = 0; i < trees.Count; i++)
+            {
+                var (t, _, kind, _, _) = trees[i];
+                if (t == null) continue;
+                var rs = t.GetComponentsInChildren<Renderer>();
+                if (rs.Length == 0) continue;
+                var b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds);
+                float h = b.size.y;
+                // where the leaves start: palms carry them on top, cypresses almost from the ground
+                float k = kind == 2 ? .62f : kind == 1 ? .12f : .3f;
+                crowns[i] = new Crown { x = b.center.x, z = b.center.z, r = Mathf.Max(b.extents.x, b.extents.z) * .92f + .3f, y0 = b.min.y + h * k, y1 = b.max.y + .3f, tx = t.position.x, tz = t.position.z, rs = rs };
+            }
+        }
+
+        void HideTree(int i, bool hide)
+        {
+            foreach (var r in crowns[i].rs)
+            {
+                if (r == null) continue;
+                if (treeShadows) { r.enabled = true; r.shadowCastingMode = hide ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly : UnityEngine.Rendering.ShadowCastingMode.On; }
+                else { r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.enabled = !hide; }
+            }
+        }
+
+        /// <summary>
+        /// Chase / top / shop / start-screen camera at `cam` looking at `focus` (the van): hide every crown the camera is
+        /// inside of or that crosses the line between them; show them again ~0.4 s after they are clear. `cam` null:
+        /// everything back (cab views).
+        /// </summary>
+        public void ClearCrowns(Vector3? camPos, Vector3 focus)
+        {
+            if (crowns == null) { if (trees.Count == 0) return; BuildCrowns(); }
+            float now = Time.unscaledTime;
+            if (camPos is Vector3 cam)
+            {
+                float mnx = Mathf.Min(cam.x, focus.x) - 7, mxx = Mathf.Max(cam.x, focus.x) + 7, mnz = Mathf.Min(cam.z, focus.z) - 7, mxz = Mathf.Max(cam.z, focus.z) + 7;
+                for (int i = 0; i < crowns.Length; i++)
+                {
+                    ref var c = ref crowns[i];
+                    if (c.rs == null || c.x < mnx || c.x > mxx || c.z < mnz || c.z > mxz) continue;
+                    bool hit = false;
+                    for (int s = 0; s <= 10 && !hit; s++)
+                    {
+                        var p = Vector3.Lerp(cam, focus, s / 10f);
+                        float pad = s == 0 ? .8f : 0f;   // the lens itself gets a margin (near-plane leaves)
+                        if (p.y > c.y1 + pad) continue;
+                        // under the crown only the trunk is in the way (a palm trunk standing between the lens and the van)
+                        bool low = p.y < c.y0 - pad;
+                        float dx = p.x - (low ? c.tx : c.x), dz = p.z - (low ? c.tz : c.z);
+                        float rr = low ? (s < 9 ? .7f : 0f) : c.r + pad;
+                        hit = dx * dx + dz * dz < rr * rr;
+                    }
+                    if (!hit) continue;
+                    int k = -1; for (int j = 0; j < camHidden.Count; j++) if (camHidden[j].tree == i) { k = j; break; }   // no closure: no garbage
+                    if (k >= 0) camHidden[k] = (i, now + .4f);
+                    else { camHidden.Add((i, now + .4f)); HideTree(i, true); }
+                }
+            }
+            for (int k = camHidden.Count - 1; k >= 0; k--)
+                if (camPos == null || camHidden[k].until < now) { HideTree(camHidden[k].tree, false); camHidden.RemoveAt(k); }
         }
         public void ResetTrees() { foreach (var tr in trees) if (tr.t != null) tr.t.localRotation = tr.rest; treesAtRest = true; }
         /// <summary>Tests: largest current tree tilt in degrees (0 when calm).</summary>

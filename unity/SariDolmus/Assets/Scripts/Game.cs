@@ -23,6 +23,7 @@ namespace SariDolmus
         public OsmCity osmCity;
         public Windscreen windscreen;
         public Mirrors mirrors;
+        public DriverArms arms;
         public TurnSignals signals;
         public MapRoute mapRoute;   // real map only
         public FacadeLife facadeLife;
@@ -111,7 +112,7 @@ namespace SariDolmus
         void Awake()
         {
             Rng.Reset(); StopModel.StopColliders = 0;
-            AudioListener.volume = 1f;   // static across scene loads: never start ducked (VoiceChat)
+            AudioListener.volume = GameSettings.MasterVolume;   // static across scene loads: never start ducked (VoiceChat)
             Traffic.RedLightFines = 0;
             QualityMenu.Init();
             // 60 fps with vsync: drawing faster than the display only burns CPU/GPU (and battery)
@@ -205,6 +206,7 @@ namespace SariDolmus
             atmosphere.Init(this, sun, postProfile);
             if (bus.model.body != null) { windscreen = bus.model.gameObject.AddComponent<Windscreen>(); windscreen.Init(bus.model, bus); }   // rain + wipers
             mirrors = Mirrors.Create(this, cam);   // working rear-view and side mirrors (driver's seat only)
+            arms = DriverArms.Create(this, bus);   // hands on the wheel in the driver's-seat view
             // distance culling the GPU Resident Drawer does not do itself (fully fogged small stuff, detail distance)
             var far = FarCull.Create(this, cam);
             var cityRoot = Osm ? osmCity.transform : (GameObject.Find(BakedCityName)?.transform ?? transform.Find("City"));
@@ -225,6 +227,7 @@ namespace SariDolmus
             VoiceChat.Create(this);       // hold V: driver radio over the same channel
             QualityMenu.Apply(cam, motionBlur, filmGrain);
             if (StartOnLoad) { StartOnLoad = false; StartGame(); }   // came from the shop's vehicle swap: no start screen
+            else rig.BeginIntro(-2.3f);   // start screen: the camera circles the parked van (front-right, door side first)
         }
 
         public const string BakedCityName = "CityBaked";
@@ -412,7 +415,27 @@ namespace SariDolmus
             return t;
         }
 
-        public void StartGame() { Started = true; bus.InputEnabled = true; audioFx.Horn(); }
+        /// <summary>Drive: input on, engine running, the camera glides from the start screen's orbit to behind the van.</summary>
+        public void StartGame() { Started = true; IgnitionT = -1; bus.InputEnabled = true; audioFx.EngineCatch(); rig.EndIntro(); }
+
+        /// <summary>
+        /// Start screen key (click / Enter / Space): seconds since the key started to turn, -1 = not turning. The key
+        /// reaches ON (tell-tales light up) at KeyOnT, START at KeyStartT (the starter cranks), the engine catches after
+        /// the crank and the game starts. The Hud draws the key from this clock.
+        /// </summary>
+        public float IgnitionT = -1;
+        public const float KeyOnT = .28f, KeyStartT = .5f;
+        bool cranked;
+        public float EngineCatchT => KeyStartT + (audioFx != null ? audioFx.CrankSeconds : .9f);
+        public void BeginIgnition() { if (Started || IgnitionT >= 0) return; IgnitionT = 0; cranked = false; }
+
+        void TickIgnition()
+        {
+            if (IgnitionT < 0 || Started) return;
+            IgnitionT += Mathf.Min(.05f, Time.unscaledDeltaTime);
+            if (!cranked && IgnitionT >= KeyStartT) { cranked = true; audioFx.Crank(); }
+            if (IgnitionT >= EngineCatchT) StartGame();
+        }
 
         /// <summary>Tests (PerfBench): the world stands still (timeScale 0) while the HUD keeps drawing as in play.</summary>
         public static bool TestFreeze;
@@ -486,7 +509,11 @@ namespace SariDolmus
                 if (Inp.QualityDown && driving) QualityMenu.Cycle(rig.GetComponent<Camera>(), motionBlur, filmGrain);
                 if (IsOver && Inp.AnyStartDown) { Restart(); return; }
             }
-            else if (Inp.AnyStartDown && Hud.CanStart) StartGame();   // not while typing, and only with a driver name
+            else
+            {
+                if (Inp.AnyStartDown && Hud.CanStart) BeginIgnition();   // not while typing, and only with a driver name
+                TickIgnition();
+            }
 
             CheckPedestrianHit();
             bool frozen = Paused || MapOpen || IsOver || ShopOpen || TestFreeze;
@@ -514,6 +541,7 @@ namespace SariDolmus
             else rig.Tick(dt, Started && !Paused && !MapOpen);
             mission.SetArrowVisible(!rig.InsideBus);
             bus.model.SetDriverVisible(rig.mode != CameraRig.Interior);   // don't render the driver's own head in the cockpit view
+            if (arms != null) arms.SetVisible(rig.mode == CameraRig.Interior);   // ...but his hands on the wheel
             bus.model.SetBoardTextVisible(!rig.InsideBus);                // route board lettering faces the street
             bus.model.SetPassengers(mission.Aboard);
             audioFx.Tick(rig.InsideBus, mission.DoorT, mission.Aboard);

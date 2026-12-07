@@ -91,6 +91,8 @@ namespace SariDolmus.EditorTools
             mi.bakeAxisConversion = true;
             mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             mi.importAnimation = assetPath.Contains("Person");
+            // the driver's arms are skinned: keep the skeleton as plain transforms (DriverArms.cs bends them by IK)
+            if (assetPath.Contains("DriverArms")) { mi.animationType = ModelImporterAnimationType.Generic; mi.optimizeGameObjects = false; mi.importAnimation = false; }
             // vehicles stay readable: OsmCity merges parked cars into a few combined meshes (CombineMeshes needs CPU data)
             string file = System.IO.Path.GetFileNameWithoutExtension(assetPath);
             mi.isReadable = file == "Car" || file == "Van" || file == "Pickup";

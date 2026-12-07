@@ -17,7 +17,25 @@ namespace SariDolmus
     {
         const int Rate = 44100;
         const float RefRpm = 1200f;           // rpm the engine loops were synthesized at
-        AudioSource engOn, engOff, turbo, roll, wind, squeal, horn, door, coin, ambience, murmur, crickets;
+        AudioSource engOn, engOff, turbo, roll, wind, squeal, horn, door, coin, ambience, murmur, crickets, crank;
+        /// <summary>Tests (AutoShot audio A/B): rebuild the 0.7.1 ambience (brown noise at a fixed 0.12 / 0.07 at night).</summary>
+        public static bool LegacyAmbience;
+        /// <summary>Tests (audio A/B): no random gulls / distant honks (they would land in one phase only).</summary>
+        public static bool StreetLifeOff;
+        static AudioClip legacyClip, humClip;
+        bool snapAmb;
+
+        /// <summary>Tests: switch between the 0.7.1 ambience and the new one at once (paired A/B in one run).</summary>
+        public void TestLegacyAmbience(bool on)
+        {
+            LegacyAmbience = on;
+            ambience.clip = on ? (legacyClip ??= NoiseClip(7, .9f, 0f, brown: true)) : (humClip ??= CityHumClip());
+            ambience.Play();
+            snapAmb = true;
+        }
+        /// <summary>Engine sound on (after the ignition key's crank, or at once when a test starts the game).</summary>
+        public bool EngineRunning;
+        float catchT = -1;   // > 0: seconds since the engine caught (a short rev flare)
         AudioLowPassFilter listenerLp;
         Transform listenerT;
         BusController bus;
@@ -45,12 +63,16 @@ namespace SariDolmus
             door = Src(DoorClip(), false, .5f, .7f);
             coin = Src(CoinClip(), false, .5f, .3f);
             foreach (var s in new[] { engOn, engOff, turbo, roll, wind, squeal }) s.Play();
+            crank = Src(electric ? ReadyChimeClip() : StarterClip(), false, .55f, .6f);
+            EngineRunning = false;   // the start screen's ignition key starts it (Crank); tests call StartGame directly
 
-            // distant city rumble, non-spatial
+            // distant city hum, non-spatial. Until 0.7.1 this was brown noise at 0.12 whose hard-clamped random walk
+            // reached up into the treble: players heard a constant hiss, standing still too (2026-12-07). Now a low,
+            // slowly swelling rumble (two-pole low-pass ~200 Hz) on the "Ortam sesi" slider; 0 = silent.
             var amb = new GameObject("CityAmbience");
             amb.transform.SetParent(transform.parent, false);
             ambience = amb.AddComponent<AudioSource>();
-            ambience.clip = NoiseClip(7, .9f, 0f, brown: true); ambience.loop = true; ambience.volume = .12f; ambience.spatialBlend = 0; ambience.Play();
+            ambience.clip = LegacyAmbience ? (legacyClip ??= NoiseClip(7, .9f, 0f, brown: true)) : (humClip ??= CityHumClip()); ambience.loop = true; ambience.volume = 0; ambience.spatialBlend = 0; ambience.Play();
             crickets = amb.AddComponent<AudioSource>();
             crickets.clip = CricketClip(); crickets.loop = true; crickets.volume = 0; crickets.spatialBlend = 0; crickets.Play();
 
@@ -96,6 +118,7 @@ namespace SariDolmus
         /// <summary>Gulls by day (not in rain/snow), random honks from nearby cars (fewer at night).</summary>
         void StreetLife()
         {
+            if (StreetLifeOff) return;
             float now = Time.time;
             var atm = Atmosphere.Current;
             bool night = atm != null && (atm.timeOfDay == Atmosphere.TimeOfDay.Night || atm.timeOfDay == Atmosphere.TimeOfDay.FullMoon);
@@ -107,7 +130,7 @@ namespace SariDolmus
                 if (!night && fair)
                 {
                     float a = Random.Range(0f, Mathf.PI * 2), r = Random.Range(22f, 45f);
-                    PlayStreet(gullClips[Random.Range(0, gullClips.Length)], lp + new Vector3(Mathf.Cos(a) * r, Random.Range(14f, 24f), Mathf.Sin(a) * r), .45f, Random.Range(.92f, 1.08f));
+                    if (GameSettings.AmbienceVolume > 0) PlayStreet(gullClips[Random.Range(0, gullClips.Length)], lp + new Vector3(Mathf.Cos(a) * r, Random.Range(14f, 24f), Mathf.Sin(a) * r), .45f * GameSettings.AmbienceVolume, Random.Range(.92f, 1.08f));
                 }
             }
             if (now >= nextHonk)
@@ -123,7 +146,7 @@ namespace SariDolmus
                         float dx = c.x - lp.x, dz = c.z - lp.z;
                         if (dx * dx + dz * dz > 18 * 18 && dx * dx + dz * dz < 80 * 80)
                         {
-                            PlayStreet(carHornClips[Random.Range(0, carHornClips.Length)], new Vector3(c.x, 1f, c.z), .4f, Random.Range(.92f, 1.08f));
+                            if (GameSettings.AmbienceVolume > 0) PlayStreet(carHornClips[Random.Range(0, carHornClips.Length)], new Vector3(c.x, 1f, c.z), .4f * GameSettings.AmbienceVolume, Random.Range(.92f, 1.08f));
                             break;
                         }
                     }
@@ -141,6 +164,85 @@ namespace SariDolmus
 
         public void Horn() => horn.Play();
 
+        /// <summary>Ignition key at START: the starter turns the diesel over, then it catches (EngineCatch). e-JEST: ready chime.</summary>
+        public void Crank() { crank.Play(); }
+
+        /// <summary>The engine runs from now on (a short rev flare on the diesel).</summary>
+        public void EngineCatch() { if (EngineRunning) return; EngineRunning = true; if (!electric) catchT = 0; }
+
+        /// <summary>Seconds from Crank() to the moment the engine should catch.</summary>
+        public float CrankSeconds => electric ? .35f : .95f;
+
+        /// <summary>
+        /// Starter motor: a geared whine (~180 Hz, rising as it spins up) with the four cylinders' compression strokes
+        /// slowing it rhythmically (~9 Hz), then the first firings. ~1.1 s.
+        /// </summary>
+        static AudioClip StarterClip()
+        {
+            int n = (int)(Rate * 1.15f); var d = new float[n]; var rnd = new System.Random(77);
+            double ph = 0, cph = 0; float lp = 0;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / Rate;
+                float spin = Mathf.Clamp01(t / .25f);
+                float comp = (float)(.5 + .5 * System.Math.Sin(cph));             // compression load per cylinder
+                cph += 2 * System.Math.PI * (7.5f + 2.5f * spin) / Rate;
+                float f = (120f + 70f * spin) * (1f - .12f * comp);
+                ph += 2 * System.Math.PI * f / Rate;
+                float whine = (float)(System.Math.Sin(ph) * .5 + System.Math.Sin(2 * ph + .3) * .25 + System.Math.Sin(3 * ph) * .1);
+                lp += (((float)rnd.NextDouble() - .5f) - lp) * .12f;
+                float chug = Mathf.Pow(comp, 6) * (lp * 2.2f + .35f * Mathf.Sin(2 * Mathf.PI * 55 * t));
+                float env = Mathf.Clamp01(t / .03f) * Mathf.Clamp01((1.15f - t) / .1f);
+                // the last ~0.2 s: first firings, the engine takes over
+                float fire = t > .9f ? Mathf.Pow(Mathf.Abs(Mathf.Sin(2 * Mathf.PI * 13 * t)), 8) * .6f : 0;
+                d[i] = (whine * .32f * (1f - .5f * Mathf.Clamp01((t - .85f) / .3f)) + chug * .45f + fire) * env * .5f;
+            }
+            return Make("Starter", d);
+        }
+
+        /// <summary>e-JEST "ready": two soft rising tones.</summary>
+        static AudioClip ReadyChimeClip()
+        {
+            int n = (int)(Rate * .6f); var d = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / Rate; int k = t < .18f ? 0 : 1; float lt = t - k * .18f;
+                float f = k == 0 ? 880f : 1318.5f;
+                d[i] = Mathf.Sin(2 * Mathf.PI * f * t) * Mathf.Clamp01(lt / .01f) * Mathf.Exp(-lt * 7f) * .3f;
+            }
+            return Make("Ready", d);
+        }
+
+        /// <summary>
+        /// Distant city: a deep rumble (white noise through two one-pole low-passes, ~200 Hz) that swells and fades
+        /// slowly (three incommensurate LFOs, 0.05–0.17 Hz), 14 s long and cross-faded into its own start so the loop
+        /// has no seam or dip. Nothing above ~1 kHz is audible: no hiss.
+        /// </summary>
+        static AudioClip CityHumClip()
+        {
+            int n = Rate * 14, fade = Rate * 2; var g = new float[n + fade];
+            var rnd = new System.Random(707); float a = 0, b = 0, c = 0;
+            const float k1 = .028f, k2 = .028f;
+            for (int i = 0; i < g.Length; i++)
+            {
+                float w = (float)rnd.NextDouble() - .5f;
+                a += (w - a) * k1; b += (a - b) * k2;
+                c += (b - c) * .5f;
+                float t = (float)i / Rate;
+                float swell = .62f + .2f * Mathf.Sin(2 * Mathf.PI * .05f * t) + .12f * Mathf.Sin(2 * Mathf.PI * .113f * t + 1.3f) + .06f * Mathf.Sin(2 * Mathf.PI * .171f * t + 2.1f);
+                g[i] = c * swell;
+            }
+            float peak = 1e-4f; for (int i = 0; i < g.Length; i++) peak = Mathf.Max(peak, Mathf.Abs(g[i]));
+            var d = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float v = g[i];
+                if (i < fade) { float x = (float)i / fade; v = g[i] * Mathf.Sin(x * Mathf.PI / 2) + g[n + i] * Mathf.Cos(x * Mathf.PI / 2); }   // equal-power seam
+                d[i] = v / peak * .7f;
+            }
+            return Make("CityHum", d);
+        }
+
         static readonly AudioClip[] HornClips = new AudioClip[4];
         /// <summary>Shop horn: 0 classic, 1 air horn, 2 melody, 3 small beep. Clips are synthesized once and cached.</summary>
         public void SetHorn(int variant)
@@ -156,6 +258,9 @@ namespace SariDolmus
             float dt = Time.deltaTime;
             float load = Mathf.Clamp01(bus.EngineLoad);
             float master = cameraInside ? 1.15f : 1f;
+            float flare = 1f;
+            if (catchT >= 0) { catchT += dt; flare = 1f + .55f * Mathf.Exp(-catchT * 3.5f) * Mathf.Clamp01(catchT * 12f); if (catchT > 2f) catchT = -1; }
+            if (!EngineRunning) master = 0;
             if (electric)
             {   // e-JEST: silent at a standstill; the motor/gear whine rises with speed, louder under power
                 float moving = Mathf.Clamp01(Mathf.Abs(bus.V) / 2f);
@@ -166,8 +271,8 @@ namespace SariDolmus
             }
             else
             {
-                engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm / RefRpm, .5f, 3.6f);
-                engOn.volume = Mathf.Lerp(engOn.volume, (.12f + .38f * load) * master, dt * 10);
+                engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm * flare / RefRpm, .5f, 3.6f);
+                engOn.volume = Mathf.Lerp(engOn.volume, (.12f + .38f * load + (flare - 1f) * .3f) * master, dt * 10);
                 engOff.volume = Mathf.Lerp(engOff.volume, (.30f - .22f * load) * master, dt * 10);
                 turbo.pitch = Mathf.Clamp(bus.Rpm / 2500f, .3f, 1.8f);
                 turbo.volume = Mathf.Lerp(turbo.volume, load * Mathf.InverseLerp(1500, 3500, bus.Rpm) * .05f, dt * 4);
@@ -192,8 +297,11 @@ namespace SariDolmus
             bool night = atm != null && (atm.timeOfDay == Atmosphere.TimeOfDay.Night || atm.timeOfDay == Atmosphere.TimeOfDay.FullMoon);
             bool warm = atm != null && (atm.season == Atmosphere.Season.Summer || atm.season == Atmosphere.Season.Spring);
             bool dry = atm == null || (atm.wetness < .1f && atm.snow < .1f && atm.wind < .5f);
-            crickets.volume = Mathf.Lerp(crickets.volume, night && warm && dry ? (cameraInside ? .05f : .09f) : 0f, dt * .5f);
-            ambience.volume = Mathf.Lerp(ambience.volume, night ? .07f : .12f, dt * .5f);
+            float amb = GameSettings.AmbienceVolume;
+            crickets.volume = Mathf.Lerp(crickets.volume, night && warm && dry ? (cameraInside ? .05f : .09f) * amb : 0f, dt * .5f);
+            if (LegacyAmbience) ambience.volume = night ? .07f : .12f;
+            else ambience.volume = amb <= 0 ? 0 : Mathf.Lerp(ambience.volume, (night ? .05f : .08f) * amb, snapAmb ? 1f : dt * .5f);
+            snapAmb = false;
             StreetLife();
 
             // door: play once when it starts moving

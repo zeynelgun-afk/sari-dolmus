@@ -23,6 +23,7 @@ $jobs = @(
     @{ script = "make_van.py";    args = @("--kind", "pickup", "--out", (Join-Path $models "Pickup.fbx")) },
     @{ script = "make_trees.py";  args = @("--outdir", $models) }
 )
+# make_driver_arms.py (DriverArms.fbx) is not in this list: it reads CC0 source models from assets-staging/ (not in git).
 foreach ($j in $jobs) {
     $script = Join-Path $PSScriptRoot $j.script
     Write-Host "== $($j.script)"

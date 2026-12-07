@@ -3,8 +3,18 @@
 Tarih: 2026-12-06. Onay: Zeynel 2026-12-06'da hazır ücretsiz model kullanımına izin verdi; koşul **CC0** (kamu malı,
 hiçbir hak saklı değil, atıf zorunlu değil) olması ve kaynak/lisansın burada yazılması.
 
-İndirilenler Unity projesinin **dışında**, `assets-staging/` altında duruyor; Unity projesine hiçbir şey kopyalanmadı,
-Unity açılmadı. Önizlemeler `assets-staging/previews/`, inceleme betikleri ve ham ölçümler (JSON) `assets-staging/_inceleme/`.
+İndirilenler Unity projesinin **dışında**, `assets-staging/` altında duruyor. 2026-12-07'ye kadar Unity projesine hiçbir şey
+kopyalanmamıştı; o gün şoför kolları oyuna girdi (aşağıda "Oyunda kullanılanlar"). Önizlemeler `assets-staging/previews/`, inceleme betikleri ve ham ölçümler (JSON) `assets-staging/_inceleme/`.
+
+## Oyunda kullanılanlar (2026-12-07)
+
+| Oyundaki dosya | Nereden | Lisans | Nasıl üretildi |
+|---|---|---|---|
+| `unity/SariDolmus/Assets/Resources/Models/DriverArms.fbx` (şoförün kolları ve elleri, iç kamerada) | Quaternius **Universal Base Characters [Standard]** → `Base Characters/Unity/Superhero_Male_FullBody.fbx` (gövde, iskelet) ve **Universal Animation Library [Standard]** → `Unity/UAL1_Standard.fbx` içindeki `Driving_Loop` klibi (yalnız duruş olarak) | CC0 1.0 (quaternius.com ve itch.io sayfaları + zip içindeki lisans dosyaları; aşağıdaki tablo) | `blender/make_driver_arms.py`: gövde `Driving_Loop`'un orta karesiyle pozlanır, bu poz dinlenme pozu yapılır, kollar dışındaki her şey silinir, üst kol ve ön kola kumaştan bir gömlek kolu (deriden 1,1 cm dışarıda kopya) eklenir; doku yok, iki düz renk (`Skin`, `Sleeve`). 4.658 üçgen, 65 kemikli iskelet (yalnız kol/el kemiklerinin ağırlığı var). |
+
+- Lisans metinleri: `unity/SariDolmus/Assets/ThirdParty/Quaternius/` (CC0 atıf istemez; kaynağı belli olsun diye duruyor).
+- Kaynak dosyalar git'te değil (`assets-staging/`, `.gitignore`'da). FBX'i yeniden üretmek için bu iki dosya gerekir; betik varsayılan olarak `assets-staging/` altındaki yollarını kullanır (`--ubc`, `--ual` ile değiştirilebilir).
+- Unity tarafı: `Vehicle/DriverArms.cs` (iki kemikli ters kinematik, direksiyonla dönen tutuş, sinyal/korna uzanması). Unity'deki içe aktarma: `ModelImportRules` → Generic iskelet, animasyon yok.
 
 ## Sonuç (önce)
 
@@ -19,9 +29,7 @@ Unity açılmadı. Önizlemeler `assets-staging/previews/`, inceleme betikleri v
 
 Toplam indirme yaklaşık 384 MB (sınır ~500 MB). Açılmış hâliyle `assets-staging/` diskte yaklaşık 840 MB tutuyor.
 
-**Dikkat:** `assets-staging/` şu an `.gitignore`'da **yok** ve git'te izlenmeyen klasör olarak duruyor. `git add -A` ile
-840 MB'lık bu klasör commit'e girebilir. `.gitignore`'a `assets-staging/` satırı eklenmeli (bu iş kapsamında
-dokunulmadı).
+`assets-staging/` `.gitignore`'da; commit'e girmez.
 
 ## Lisans tablosu
 
@@ -160,6 +168,9 @@ eller kesilir, **Universal Animation Library**'nin "Driving_Loop" animasyonu (di
   kemikleri direksiyona iki kemikli ters kinematikle (Animation Rigging "Two Bone IK" ya da küçük bir betik) bağlanır,
   direksiyon dönünce eller onu izler.
 - Risk: "Superhero" gövdesi kaslı; ön kol + elde fark azdır ama kısa kollu gömlekle pazı görünür → uzun kol öner.
+- **Yapıldı (2026-12-07):** `blender/make_driver_arms.py` + `Vehicle/DriverArms.cs` (yukarıda "Oyunda kullanılanlar"). Gömlek kolu
+  Business Man'den değil, kolun kendi derisinin 1,1 cm dışarıda kopyasından; doku yerine düz renk. Unity Humanoid
+  kullanılmadı: iskelet Generic, eller kendi iki kemikli IK'mızla direksiyona bağlanıyor (Animation Rigging paketi yok).
 
 ### 4. Sokak mobilyası — Quaternius parçaları (Poly Pizza) + MegaKit propları
 

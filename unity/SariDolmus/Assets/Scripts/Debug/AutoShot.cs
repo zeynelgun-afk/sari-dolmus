@@ -64,10 +64,16 @@ namespace SariDolmus
                 yield return MirrorShots(game, "mirrors");
                 Quit(); yield break;
             }
-            yield return ScreenWithHud("00_menu_start");   // IMGUI is only in the real back buffer, not in Shot()
             Log($"vehicle: {game.bus.Spec.Name} electric={game.bus.Spec.Electric} mass={game.bus.Mass:F0} kg model={(game.bus.model.body != null && game.bus.model.steeringWheel != null ? "ok" : "MISSING")} seats={game.bus.model.seats.Count} (expect 14)");
-            game.StartGame();
-            if (Game.Osm) { yield return OsmShots(game); Quit(); yield break; }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdAudioAB") >= 0)
+            {   // paired audio A/B only (old ambience hiss vs new hum), then quit
+                game.StartGame(); yield return Wait(1f);
+                yield return AudioAB(game);
+                Quit(); yield break;
+            }
+            yield return UiShots(game);   // start screen, pages, small window, the ignition key; ends driving (IMGUI only in players)
+            if (!game.Started) game.StartGame();
+            if (Game.Osm) { yield return OsmShots(game); yield return OverShot(game); Quit(); yield break; }
             var rig = game.rig; var bus = game.bus;
             Log("start bus=" + bus.transform.position + " fwd=" + bus.Fwd + " right=" + bus.RightV);
             if (bus.model.door) Log("door local x=" + bus.model.door.localPosition.x.ToString("F2") + " (world side dot right=" +
@@ -553,6 +559,8 @@ namespace SariDolmus
             rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.5f);
             yield return Shot(game, "osm_02_driver");
             Log($"windscreen from the cab: mean brightness {lastShotWindscreen:F0} (expect > 70; ~38 when the rain layer drew black)");
+            yield return HandShots(game, "osm_40_hands");
+            rig.mode = CameraRig.Interior; rig.SetOrbit(0, .58f, 1); yield return Wait(.3f);
             yield return MirrorShots(game, "osm_30_mirror");
             yield return SubtitleTest(game);
             rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 3.5f); yield return Wait(1f);

@@ -375,6 +375,7 @@ namespace SariDolmus
                 var mapCam = GameObject.Find("MapCamera")?.GetComponent<Camera>();
                 if (mapCam != null) Cpu("minimap every frame (as before), running", () => Hud.MapEveryFrame = true, () => Hud.MapEveryFrame = false);
             }
+            if (cab) Cpu("driver arms off", () => DriverArms.TestOff = true, () => DriverArms.TestOff = false);
             if (cab) Cpu("mirrors off", () => Mirrors.Enabled = false, () => Mirrors.Enabled = true);
             if (cab) Cpu("mirrors without SSAO", () => Mirrors.NoSsao = true, () => Mirrors.NoSsao = false);
             return list;

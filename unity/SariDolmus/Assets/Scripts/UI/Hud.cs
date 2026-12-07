@@ -7,7 +7,7 @@ namespace SariDolmus
     /// speedometer, toast, start screen, pause screen and a heading-up minimap / full map (M)
     /// rendered by an orthographic camera into a RenderTexture.
     /// </summary>
-    public class Hud : MonoBehaviour
+    public partial class Hud : MonoBehaviour
     {
         // ---------- subtitles (toasts) ----------
         // One line on screen at a time with a short queue behind it, so a passenger's sentence is not wiped by the
@@ -108,6 +108,7 @@ namespace SariDolmus
             // the map is a top-down render 200 m up: the city's distance fog washed it out to pale grey
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += MapFogOff;
             UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += MapFogOn;
+            key = IgnitionKey.Create(g, g.rig.GetComponent<Camera>());   // start screen: the 3D ignition key
         }
 
         bool fogWas;
@@ -144,6 +145,7 @@ namespace SariDolmus
         {
             if (toastT > 0) toastT -= Time.unscaledDeltaTime;
             if (toastT <= 0 && queued > 0) NextToast();
+            TickHints(Time.unscaledDeltaTime);
             var b = game.bus;
             bool full = game.MapOpen;
             mapCam.orthographicSize = full ? (Game.Osm && RoadNet.Current != null ? RoadNet.Current.Half + 40 : City.T / 2 + 30) : 70;
@@ -319,6 +321,16 @@ namespace SariDolmus
             GUI.matrix = Matrix4x4.Scale(new Vector3(sc, sc, 1));
             var b = game.bus; var m = game.mission;
             float W = Screen.width / sc, H = 720f;
+            hudScale = sc; hudW = W;
+            // a click anywhere drops the text cursor (a text field that is clicked takes it back right after)
+            if (Event.current.type == EventType.MouseDown) GUIUtility.keyboardControl = 0;
+            if (!game.Started)
+            {   // start screen: no driving HUD under it
+                StartScreen(W, H);
+                DrawToast(W, H);
+                typing = GUIUtility.keyboardControl != 0;
+                return;
+            }
 
             // stats
             Box(new Rect(14, 14, 100, 62), new Color(1, 1, 1, .92f));
@@ -388,25 +400,12 @@ namespace SariDolmus
             GUI.Label(new Rect(W - 318, H - 140, 300, 20), qualityText, qualityS ??= new GUIStyle(lineS) { alignment = TextAnchor.UpperRight });
             SignalArrows(W, H);
 
-            if (game.Started && !game.Paused) settingsOpen = false;   // leaving the menu closes the settings page
-            if (!game.Started) Dialog("Sarı Dolmuş",
-                "Bulutlu bir günde şehirde dolmuş sürüyorsun. Duraktaki yolcuları al, gitmek istedikleri durağa bırak, kasayı doldur.\n\n" +
-                "• Yeşil halkalı durağa yanaş ve dur: sürgülü kapı açılır, yolcular biner.\n" +
-                "• Turuncu halkalı durağa götür ve dur: ücreti alırsın.\n" +
-                "• Hızlı girdiğin virajda minibüs kayar. Boşlukla el frenini çekip drift atabilirsin.\n" +
-                "• W A S D sür (S durunca geri vites) · Boşluk el freni · C kamera (dış / üst / sürücü / yolcu) · H korna\n" +
-                "• Q sol sinyal · E sağ sinyal (direksiyon düzelince kendi söner) · F dörtlü\n" +
-                "• N gündüz / gün batımı / gece / dolunay · K bulutlu / güneşli / yağmur / kar / rüzgâr / fırtına (karda yol kayar). Ayarlar'dan mevsim ve otomatik hava.\n" +
-                "• Y arcade yardımı · G kalite · fareyle sürükle: etrafa bak · M harita (gerçek haritada rota çizer) · Esc duraklat\n" +
-                "• B sanayi (mağaza): kasadaki parayla motor, lastik, fren, süspansiyon, konfor ve görünüm yükseltmeleri. Kasa kaydedilir.\n" +
-                "• Kırmızı ışıkta geçme: −50 TL. Yayaya çarparsan oyun biter! Bazı yolcular kaldırımda el kaldırarak bekler.",
-                "Kontağı çevir", () => game.StartGame(), W, withCode: true);
-            else if (game.IsOver) Dialog("Oyun bitti",
-                game.OverReason + "\n\nKasa: " + m.Money + " TL\n\nSürücü olarak yayalara her zaman yol vermelisin. Yeniden denemek için düğmeye bas (ya da Enter).",
-                "Yeniden başla", () => game.Restart(), W);
-            else if (game.Paused) Dialog("Durduruldu", "Oyun donduruldu. Esc ya da aşağıdaki düğmeyle devam et.", "Devam et", () => game.SetPaused(false), W, withCode: true);
+            if (game.IsOver) { page = Page.None; OverScreen(W, H); }
+            else if (game.Paused) PauseScreen(W, H);
+            else { page = Page.None; DrawHint(W, H); }
+            typing = GUIUtility.keyboardControl != 0;
 
-            DrawToast(W, H);   // last: over the menus too (cheat feedback)
+            if (!game.IsOver || toastUrgent) DrawToast(W, H);   // last: over the menus too (cheat feedback); passengers' chatter not over the game-over card
         }
 
         // ---------- subtitle box: sized to its text, laid out only when the text or the HUD width changes ----------
@@ -453,120 +452,6 @@ namespace SariDolmus
         /// <summary>Tests: width of the street line under the nav arrow.</summary>
         public float NavLineWidth(string s) { if (navName == null) return -1; measureC.text = s; return navName.CalcSize(measureC).x; }
 
-        // ---------- driver name (start screen) ----------
-        /// <summary>Space/Enter may start the game: a driver name is set and no text field has the focus.</summary>
-        public static bool CanStart => !typing && !string.IsNullOrEmpty(GameSettings.PlayerName);
-        static bool typing;
-        string nameDraft;
-
-        void NameRow(Rect r)
-        {
-            if (nameDraft == null) nameDraft = GameSettings.PlayerName;
-            GUI.Label(new Rect(r.x, r.y, 92, r.height), "Adın", codeLabel);
-            GUI.SetNextControlName("name");
-            string n = GUI.TextField(new Rect(r.x + 96, r.y, r.width - 96, r.height), nameDraft, 16, codeField);
-            if (n != nameDraft) { nameDraft = n; GameSettings.PlayerName = n; }
-            if (string.IsNullOrEmpty(GameSettings.PlayerName))
-                GUI.Label(new Rect(r.x + 104, r.y, r.width - 110, r.height), "Şoför adını yaz...", small);
-        }
-
-        // ---------- cheat code (start and pause menus) ----------
-        string code = "";
-        GUIStyle codeField, codeBtn, codeLabel;
-        public const int CheatMoney = 10000;
-
-        /// <summary>Menu cheat: "123" (or "hileolsun123") puts 10 000 TL into the till (saved like any fare).</summary>
-        void TryCode()
-        {
-            string c = code.Trim().ToLowerInvariant().Replace(" ", "");
-            if (c == "123" || c == "hileolsun123")
-            {
-                game.mission.Money += CheatMoney;
-                Toast("Hile kodu: kasaya +10.000 TL", urgent: true);
-            }
-            else if (c.Length > 0) Toast("Kod geçersiz", urgent: true);
-            code = "";
-        }
-
-        void CodeRow(Rect r)
-        {
-            if (codeField == null)
-            {
-                codeField = new GUIStyle(GUI.skin.textField) { fontSize = 18, alignment = TextAnchor.MiddleLeft };
-                codeBtn = new GUIStyle(btn) { fontSize = 16 };
-                codeLabel = new GUIStyle(body) { alignment = TextAnchor.MiddleLeft };
-            }
-            GUI.Label(new Rect(r.x, r.y, 92, r.height), "Hile kodu", codeLabel);
-            GUI.SetNextControlName("cheat");
-            code = GUI.TextField(new Rect(r.x + 96, r.y, r.width - 96 - 128, r.height), code, 16, codeField);
-            bool enter = Event.current.type == EventType.KeyDown && (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter)
-                         && GUI.GetNameOfFocusedControl() == "cheat";
-            if (GUI.Button(new Rect(r.x + r.width - 120, r.y, 120, r.height), "Uygula", codeBtn) || enter) TryCode();
-        }
-
-        static readonly string VersionText = "Sürüm " + GameVersion.Current;
-        GUIStyle versionS, smallBtn, rowS;
-        bool settingsOpen;
-
-        /// <summary>Start / pause / game-over card. Menus (withCode) also get Ayarlar, the update button and the cheat code.</summary>
-        void Dialog(string head, string text, string button, System.Action onClick, float W, bool withCode = false)
-        {
-            if (versionS == null)
-            {
-                versionS = new GUIStyle(small) { alignment = TextAnchor.UpperRight };
-                smallBtn = new GUIStyle(btn) { fontSize = 16 };
-                rowS = new GUIStyle(body) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Bold };
-            }
-            if (withCode && settingsOpen) { SettingsDialog(W); return; }
-            bool start = !game.Started;
-            // The card grows with its text: the old fixed 290 px text box overflowed into the name / settings / cheat
-            // rows on the start screen (the help text is ~25 lines in a 520 px card). The start card is wide instead.
-            float H = 720f, w = Mathf.Min(start ? 880 : 560, W - 32);
-            float textTop = Game.Osm ? 104 : 84;
-            float below = withCode ? (start ? 236 : 188) : 84;     // controls under the text, from the card's bottom
-            if (text != dlgText || w != dlgW) { dlgText = text; dlgW = w; dlgTextH = body.CalcHeight(new GUIContent(text), w - 48); }
-            float textH = Mathf.Min(dlgTextH, H - 16 - textTop - below);
-            float h = textTop + textH + below;
-            Box(new Rect(0, 0, W, H), new Color(.08f, .1f, .12f, .45f));
-            var r = new Rect(W / 2 - w / 2, H / 2 - h / 2, w, h);
-            Box(r, Color.white); Box(new Rect(r.x, r.y, w, 10), Y);
-            GUI.Label(new Rect(r.x + 24, r.y + 18, w - 220, 56), head, title);
-            GUI.Label(new Rect(r.x + w - 174, r.y + 18, 150, 20), VersionText, versionS);
-            // real map: where we are, and the OpenStreetMap credit the ODbL licence requires (own line under the title)
-            if (Game.Osm) GUI.Label(new Rect(r.x + 24, r.y + 76, w - 48, 20), start ? "Adana · Çukurova · Huzurevleri — harita © OpenStreetMap katkıda bulunanlar" : "Huzurevleri, Adana · harita © OpenStreetMap katkıda bulunanlar", creditS ??= new GUIStyle(small) { alignment = TextAnchor.UpperLeft });
-            var textR = new Rect(r.x + 24, r.y + textTop, w - 48, textH);
-            if (dlgTextH <= textH + .5f) GUI.Label(textR, text, body);
-            else
-            {   // very small windows: the help text scrolls instead of running under the buttons
-                dlgScroll = GUI.BeginScrollView(textR, dlgScroll, new Rect(0, 0, w - 66, dlgTextH));
-                GUI.Label(new Rect(0, 0, w - 66, dlgTextH), text, body);
-                GUI.EndScrollView();
-            }
-            if (withCode)
-            {
-                float bw = (w - 48 - 8) / 2;
-                if (GUI.Button(new Rect(r.x + 24, r.y + h - 176, bw, 40), "Ayarlar", smallBtn)) settingsOpen = true;
-                var up = Updater.Instance;
-                if (up != null && up.Available != null)
-                {
-                    string label = up.Progress >= 0 ? (up.Status ?? "") + (up.Progress < 1 ? " %" + Mathf.RoundToInt(up.Progress * 100) : "") : "Güncelle: " + up.Available;
-                    if (GUI.Button(new Rect(r.x + 32 + bw, r.y + h - 176, bw, 40), label, smallBtn)) up.Install();
-                }
-                else GUI.Label(new Rect(r.x + 32 + bw, r.y + h - 176, bw, 40), string.IsNullOrEmpty(GameVersion.UpdateRepo) ? "" : "Oyun güncel", rowS);
-                CodeRow(new Rect(r.x + 24, r.y + h - 124, w - 48, 40));
-                if (start) NameRow(new Rect(r.x + 24, r.y + h - 224, w - 48, 40));
-            }
-            typing = GUIUtility.keyboardControl != 0;   // a text field has the keyboard: Space/Enter must not start the game
-            bool needName = start && withCode && string.IsNullOrEmpty(GameSettings.PlayerName);
-            // main action + quit (the game had no way out besides closing the window)
-            float qw = Mathf.Min(170, (w - 48) * .32f), mw = w - 48 - qw - 8;
-            if (GUI.Button(new Rect(r.x + 24, r.y + h - 72, mw, 52), needName ? "Önce adını yaz" : button, btn) && !needName) onClick();
-            if (GUI.Button(new Rect(r.x + 32 + mw, r.y + h - 72, qw, 52), "Çıkış", quitS ??= new GUIStyle(btn) { fontSize = 20 })) Quit();
-        }
-
-        string dlgText; float dlgW, dlgTextH; Vector2 dlgScroll;
-        GUIStyle creditS, quitS;
-
         /// <summary>Leave the game (the wallet and upgrades are saved by Shop.OnApplicationQuit).</summary>
         static void Quit()
         {
@@ -577,44 +462,5 @@ namespace SariDolmus
 #endif
         }
 
-        /// <summary>Settings: automatic time of day / weather, season (random or fixed), change speed, update check.</summary>
-        void SettingsDialog(float W)
-        {
-            float H = 720f, w = Mathf.Min(560, W - 32), h = 700;
-            Box(new Rect(0, 0, W, H), new Color(.08f, .1f, .12f, .45f));
-            var r = new Rect(W / 2 - w / 2, H / 2 - h / 2, w, h);
-            Box(r, Color.white); Box(new Rect(r.x, r.y, w, 10), Y);
-            GUI.Label(new Rect(r.x + 24, r.y + 20, w - 48, 56), "Ayarlar", title);
-            GUI.Label(new Rect(r.x + w - 174, r.y + 18, 150, 20), VersionText, versionS);
-            float y = r.y + 92, lw = 230, bx = r.x + 24 + lw, bw = w - 48 - lw;
-            bool changed = false;
-            bool Row(string name, string value)
-            {
-                GUI.Label(new Rect(r.x + 24, y, lw, 44), name, rowS);
-                bool c = GUI.Button(new Rect(bx, y + 2, bw, 40), value, smallBtn);
-                y += 54;
-                return c;
-            }
-            if (Row("Gün saati", GameSettings.AutoTime ? "Kendiliğinden ilerler" : "Elle (N tuşu)")) { GameSettings.AutoTime = !GameSettings.AutoTime; changed = true; }
-            if (Row("Hava durumu", GameSettings.AutoWeather ? "Mevsime göre rastgele" : "Elle (K tuşu)")) { GameSettings.AutoWeather = !GameSettings.AutoWeather; changed = true; }
-            if (Row("Mevsim", GameSettings.SeasonNames[(int)GameSettings.Season])) { GameSettings.Season = (GameSettings.SeasonMode)(((int)GameSettings.Season + 1) % 5); changed = true; }
-            if (Row("Değişim hızı", GameSettings.SpeedNames[GameSettings.Speed])) { GameSettings.Speed = (GameSettings.Speed + 1) % 3; changed = true; }
-            if (Row("Harita", GameSettings.MapNames[GameSettings.Map]))
-            {
-                GameSettings.Map = 1 - GameSettings.Map;   // loads the other map's scene (a fresh start)
-                settingsOpen = false; game.LoadMap();
-                return;
-            }
-            if (Row("Görüntü kalitesi", QualityMenu.ModeNames[GameSettings.Quality])) QualityMenu.SetMode((GameSettings.Quality + 1) % 4);
-            if (Row("Online oyun", GameSettings.Online ? "Açık (diğer şoförleri gör)" : "Kapalı") && Online.Instance != null) Online.Instance.SetEnabled(!GameSettings.Online);
-            if (Row("Sesli sohbet", GameSettings.Voice ? "Açık (V: bas-konuş)" : "Kapalı")) GameSettings.Voice = !GameSettings.Voice;
-            if (Row("Güncellemeleri denetle", GameSettings.CheckUpdates ? "Açık (açılışta)" : "Kapalı")) { GameSettings.CheckUpdates = !GameSettings.CheckUpdates; }
-            var atm = game.atmosphere;
-            if (atm != null)
-                GUI.Label(new Rect(r.x + 24, y + 4, w - 48, 24),
-                    "Şu an: " + Atmosphere.SeasonNames[(int)atm.season] + " · geçişler yumuşak, ayarlar kaydedilir", small);
-            if (changed && atm != null) atm.OnSettingsChanged();
-            if (GUI.Button(new Rect(r.x + 24, r.y + h - 72, w - 48, 52), "Geri", btn)) settingsOpen = false;
-        }
     }
 }

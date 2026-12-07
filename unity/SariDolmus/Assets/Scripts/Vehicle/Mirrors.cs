@@ -154,7 +154,7 @@ namespace SariDolmus
             cam.fieldOfView = hFov > 0 ? Camera.HorizontalToVerticalFieldOfView(hFov, cam.aspect) : 30f;
             cam.nearClipPlane = .05f;
             cam.farClipPlane = shadows ? 35f : 140f;
-            cam.cullingMask = ~((1 << 30) | (1 << 31));   // shop showroom, GPS overlay
+            cam.cullingMask = ~((1 << 30) | (1 << 31) | (1 << DriverArms.Layer));   // shop showroom, GPS overlay, the driver's arms (no body to go with them)
             // no shorter detail distance of its own: with the GPU Resident Drawer (until 2026-12-07) it was ignored and
             // the mirrors always showed the detail out to their far plane; keep that look
             var cull = new float[32];

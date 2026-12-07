@@ -6,8 +6,9 @@ namespace SariDolmus
     /// <summary>
     /// Faz 5 camera. Modes (C cycles): chase, top, driver's seat, rear passenger seat.
     /// - chase: under-damped spring (lags on acceleration, overshoots slightly on braking), look-ahead along the
-    ///   velocity, FOV widens with speed, avoids buildings (incl. balconies), tree canopies and, near the lens,
-    ///   street-lamp and signal poles/arms (CamObstacles)
+    ///   velocity, FOV widens with speed, avoids buildings (incl. balconies) and, near the lens,
+    ///   street-lamp and signal poles/arms (CamObstacles); tree crowns in the way are hidden (Atmosphere.ClearCrowns)
+    /// - start screen: a slow swing around the van on its clearest side (BeginIntro / EndIntro)
     /// - trauma shake from impacts (BusController.LastImpact), Perlin based
     /// - interior: rides the rigidbody; the head leans against lateral/longitudinal g with a lagged spring
     /// Free look: mouse drag, wheel zoom (Q / E are the indicators), R resets.
@@ -32,8 +33,56 @@ namespace SariDolmus
             pos = new Vector3(b.X, 8, b.Z - 12); look = new Vector3(b.X, 1.2f, b.Z);
         }
 
+        /// <summary>
+        /// Start screen: a slow orbit around the parked van (chase mode, low and close). EndIntro glides back to the
+        /// normal chase position behind the van over ~1.5 s.
+        /// </summary>
+        public bool Intro;
+        bool returning, snapped;
+        public void BeginIntro(float yawRad)
+        {
+            Intro = true; returning = false; mode = Chase; el = .3f; zoom = .8f; snapped = false; introT = 0;
+            // the orbit swings around the clearest side: a wall or a pole pulled the camera onto the van's roof
+            // (first try, 2026-12-07: the start street's kerb side). Score each of 24 directions by how much of the
+            // camera distance stays free, preferring the asked-for three-quarter front view.
+            float best = -1; introCentre = yawRad;
+            float k = 13.1f * zoom, ce = Mathf.Cos(el), se = Mathf.Sin(el);
+            var from = new Vector3(bus.X, 2.2f, bus.Z);
+            for (int i = 0; i < 24; i++)
+            {
+                float y = yawRad + i * Mathf.PI * 2 / 24, a = bus.H + y;
+                float free = 0;
+                for (int j = -2; j <= 2; j++)   // the whole swing (±0.5 rad) must be clear
+                {
+                    float aj = a + j * .25f;
+                    var want = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, 1.2f + k * se, bus.Z - Mathf.Cos(aj) * k * ce);
+                    free += (AvoidObstacles(from, want) - from).magnitude / (want - from).magnitude / 5f;
+                }
+                // a tree trunk between the lens and the van's nose or tail (crowns are hidden, trunks would be too)
+                float trunks = 0;
+                for (int j = -2; j <= 2; j += 2)
+                {
+                    float aj = a + j * .25f;
+                    var cam = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, 0, bus.Z - Mathf.Cos(aj) * k * ce);
+                    foreach (var end in new[] { new Vector3(bus.X + Mathf.Sin(bus.H) * 2.5f, 0, bus.Z + Mathf.Cos(bus.H) * 2.5f), new Vector3(bus.X - Mathf.Sin(bus.H) * 2.5f, 0, bus.Z - Mathf.Cos(bus.H) * 2.5f) })
+                        foreach (var t in CityBuilder.TreeCanopies)
+                            if (CamObstacles.SqrDistance(new Vector3(t.x, 0, t.y), cam, end) < 1f) trunks += .15f;
+                }
+                float score = free - trunks + .08f * Mathf.Cos(y - yawRad);
+                if (score > best) { best = score; introCentre = y; }
+            }
+            yaw = introCentre;
+            IntroClear = best;
+        }
+        float introCentre, introT;
+        /// <summary>Tests: how much of the start orbit's camera distance is free (1 = nothing in the way).</summary>
+        public float IntroClear;
+        public void EndIntro() { if (!Intro) return; Intro = false; returning = true; yaw = Mathf.DeltaAngle(0, yaw * Mathf.Rad2Deg) * Mathf.Deg2Rad; }
+        /// <summary>Tests: the orbit angle of the start screen.</summary>
+        public float IntroYaw => yaw;
+
         /// <summary>Set the free-orbit state directly (tests / scripted shots). Suppresses auto-recentre for a while.</summary>
-        public void SetOrbit(float yawRad, float elevation, float zoomK) { yaw = yawRad; el = elevation; zoom = zoomK; idle = -30; }
+        public void SetOrbit(float yawRad, float elevation, float zoomK) { yaw = yawRad; el = elevation; zoom = zoomK; idle = -30; returning = false; }
 
         public void Tick(float dt, bool inputOn)
         {
@@ -63,6 +112,18 @@ namespace SariDolmus
                 }
             }
 
+            if (Intro) { introT += dt; yaw = introCentre + .5f * Mathf.Sin(introT * .11f); }   // start screen: slow swing around the van
+            else if (returning)
+            {
+                if (Inp.MouseHeld) returning = false;
+                else
+                {
+                    float k = Mathf.Min(1, dt * 2.2f);
+                    yaw -= yaw * k; el += (.58f - el) * k; zoom += (1f - zoom) * k;
+                    if (Mathf.Abs(yaw) < .01f && Mathf.Abs(el - .58f) < .01f && Mathf.Abs(zoom - 1f) < .01f) { yaw = 0; el = .58f; zoom = 1; returning = false; }
+                }
+            }
+
             // trauma: impacts + harsh deceleration
             if (bus.LastImpact > 0) { trauma = Mathf.Min(1, trauma + bus.LastImpact / 14f); bus.LastImpact = 0; }
             float accel = (bus.V - lastV) / dt; lastV = bus.V;
@@ -89,6 +150,7 @@ namespace SariDolmus
                 rot *= ShakeRot(.6f);
                 pos = eye; look = eye + rot * Vector3.forward * 20; vel = Vector3.zero;
                 transform.SetPositionAndRotation(eye, rot);
+                Atmosphere.Current?.ClearCrowns(null, default);
                 cam.nearClipPlane = .03f;
                 cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, mode == Interior ? 74f : 60f, dt * 3);
                 return;
@@ -111,6 +173,7 @@ namespace SariDolmus
                 lk = new Vector3(bus.X + ox * 3, 0, bus.Z + oz * 3);
             }
             cam.nearClipPlane = .1f;
+            if (!snapped) { snapped = true; pos = want; vel = Vector3.zero; look = lk; lookVel = Vector3.zero; }   // first frame: no flight from a default spot
             if (Inp.MouseHeld) { pos = want; vel = Vector3.zero; }
             else
             {
@@ -124,6 +187,8 @@ namespace SariDolmus
             cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, 55f + Mathf.Clamp(speed, 0, 30) * .33f, dt * 2);
             transform.position = pos + ShakePos(.35f);
             transform.rotation = Quaternion.LookRotation(look - transform.position, Vector3.up) * Quaternion.Euler(0, -FrameShiftDeg, 0) * ShakeRot(1f);
+            // leaves between the lens and the van: hide those crowns (Atmosphere keeps their shadows)
+            Atmosphere.Current?.ClearCrowns(transform.position, new Vector3(bus.X, 2.0f, bus.Z));
         }
 
         /// <summary>Turns the camera left of its target so the bus sits right of centre (shop panel covers the left).</summary>
@@ -143,7 +208,7 @@ namespace SariDolmus
 
         /// <summary>
         /// Pull the chase camera in along the bus→camera ray so it never ends inside a building footprint
-        /// (1.7 m clearance covers balconies 1.24 m and awnings 1.45 m) or a tree canopy (y 2.5–8 m).
+        /// (1.7 m clearance covers balconies 1.24 m and awnings 1.45 m) or on a pole. Tree crowns are hidden instead.
         /// </summary>
         static Vector3 AvoidObstacles(Vector3 from, Vector3 to)
         {
@@ -173,12 +238,8 @@ namespace SariDolmus
                 bool blocked = s >= wallAt - .4f;
                 foreach (var f in CityBuilder.Footprints)
                     if (Mathf.Abs(p.x - f.x) < f.z / 2 + pad && Mathf.Abs(p.z - f.y) < f.w / 2 + pad) { blocked = true; break; }
-                if (!blocked && p.y > 2.3f && p.y < 8.5f)
-                    foreach (var t in CityBuilder.TreeCanopies)
-                    {
-                        float dx = p.x - t.x, dz = p.z - t.y, r = t.z + .6f;
-                        if (dx * dx + dz * dz < r * r) { blocked = true; break; }
-                    }
+                // tree crowns no longer pull the camera in (that put it on the roof next to street trees): Atmosphere
+                // hides a crown the camera is inside of or looks through (ClearCrowns, 2026-12-07)
                 if (!blocked && len - s < poleReach)
                     for (int i = 0; i < nearPoles.Count; i++)
                     {

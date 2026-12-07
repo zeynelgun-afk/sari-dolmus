@@ -51,7 +51,7 @@ Alt klasörlerin kendi notları var: [unity/CLAUDE.md](unity/CLAUDE.md), [blende
 
 ## Kurallar
 - Arayüz metinleri Türkçe, kod yorumları İngilizce.
-- Harici asset dosyası yok: dokular, sesler ve modeller kodla üretilir. CC0 asset indirmek kullanıcı onayı ister; kaynağı ve lisansı `docs/` altına not edilir.
+- Dokular, sesler ve modeller öncelikle kodla üretilir. Hazır modeller: Zeynel 6 Ara 2026'da **yalnız CC0** (kamu malı) hazır modellere izin verdi; başka lisans (CC-BY, ücretli vb.) yine onay ister. İndirilenler git dışındaki `assets-staging/` klasöründe durur; oyuna girecek dosya bir `blender/make_*.py` betiğiyle dönüştürülüp `Assets/Resources/Models/` altına yazılır, kaynak, lisans ve hangi dosyanın nereye girdiği `docs/HAZIR_MODELLER.md`'ye not edilir (lisans metinleri `Assets/ThirdParty/`). Şu an oyunda olan: şoför kolları (`DriverArms.fbx`, Quaternius CC0).
 - GPL lisanslı repolardan kod kopyalama; MIT/Apache/BSD/Zlib/CC0 olanlar uygun.
 - `.unity`, `.prefab`, `.asset`, `.meta` YAML dosyalarını elle düzenleme. Ayarları koddan uygula (`Assets/Editor/RenderSetup.cs`), sahneyi Editor script'iyle kur (`CityBake.cs`).
 

@@ -30,3 +30,4 @@ node_modules/
 
 # downloaded CC0 packs before conversion (docs/HAZIR_MODELLER.md lists sources and licences)
 assets-staging/
+__pycache__/

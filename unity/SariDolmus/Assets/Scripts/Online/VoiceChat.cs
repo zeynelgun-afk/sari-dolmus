@@ -53,11 +53,12 @@ namespace SariDolmus
         /// <summary>Full game volume at once (scene reload, pause, voice/online off). Nothing else sets AudioListener.volume.</summary>
         public static void ResetDuck()
         {
-            AudioListener.volume = 1f;
-            if (Instance != null) { Instance.duck = 1f; Instance.duckApplied = 1f; }
+            AudioListener.volume = GameSettings.MasterVolume;
+            if (Instance != null) { Instance.duck = 1f; Instance.duckApplied = 1f; Instance.masterApplied = GameSettings.MasterVolume; }
         }
 
-        void OnDestroy() { AudioListener.volume = 1f; if (Instance == this) Instance = null; }
+        void OnDestroy() { AudioListener.volume = GameSettings.MasterVolume; if (Instance == this) Instance = null; }
+        float masterApplied = -1f;
 
         void Update()
         {
@@ -85,7 +86,9 @@ namespace SariDolmus
                 float target = Talking || online.VoiceActive(.5f) ? DuckLevel : 1f;
                 duck = Mathf.MoveTowards(duck, target, Time.unscaledDeltaTime * (target < duck ? 3.5f : 1.2f));   // ~0.2 s down, ~0.6 s up
             }
-            if (duck != duckApplied) { duckApplied = duck; AudioListener.volume = duck; }
+            // the settings' master volume (Ayarlar → Ses) scales everything, the ducking included
+            float master = GameSettings.MasterVolume;
+            if (duck != duckApplied || master != masterApplied) { duckApplied = duck; masterApplied = master; AudioListener.volume = duck * master; }
 
             // HUD line: me talking, or the most recent remote talker
             string who = Talking ? "Konuşuyorsun (V)" : online != null ? online.TalkerLine() : "";
@@ -218,6 +221,7 @@ namespace SariDolmus
             src.ignoreListenerPause = true;     // radio stays live in the pause menu (no stale backlog afterwards)
             src.volume = 1f;
             var vp = go.AddComponent<VoicePlayback>();
+            vp.src = src;
             var l = FindAnyObjectByType<AudioListener>();
             if (l != null) vp.listener = l.transform;
             vp.step = VoiceChat.Rate / (float)Mathf.Max(VoiceChat.Rate, AudioSettings.outputSampleRate);
@@ -225,8 +229,11 @@ namespace SariDolmus
             return vp;
         }
 
+        AudioSource src;
+
         void Update()
         {
+            if (src != null && src.volume != GameSettings.MasterVolume) src.volume = GameSettings.MasterVolume;   // exempt from ducking, not from the master
             step = VoiceChat.Rate / (float)Mathf.Max(VoiceChat.Rate, AudioSettings.outputSampleRate);
             // mostly 2D: a slight pan towards the talker's dolmuş and at most −3 dB with distance
             float pan = 0, gain = 1f;
