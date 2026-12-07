@@ -23,7 +23,7 @@ namespace SariDolmus
         readonly List<Vector3> verts = new List<Vector3>();
         readonly List<int> tris = new List<int>();
         float timer, width = -1;
-        Mission.Stop lastTarget; bool lastPickup;
+        Mission.Stop lastTarget; bool lastPickup, lastBoth;
 
         /// <summary>Route found; its length (m) and the point the HUD arrow should aim at.</summary>
         public bool HasRoute; public float Length; public Vector2 Ahead;
@@ -93,7 +93,7 @@ namespace SariDolmus
             width = w;
             RebuildRibbon();
             var lp = game.mission != null ? game.mission.LinePts : null;
-            if (lp != null && lp.Count >= 2) Ribbon(line, lp, width * .35f, Y - 1f, verts, tris);
+            if (lp != null && lp.Count >= 2 && !Game.Courier) Ribbon(line, lp, width * .35f, Y - 1f, verts, tris);   // kurye: no dolmuş line
         }
 
         void LateUpdate()
@@ -103,8 +103,8 @@ namespace SariDolmus
             ribbonR.enabled = pinR.enabled = ringR.enabled = show && HasRoute;
             if (net == null || m == null || m.Target == null) { HasRoute = false; return; }
             timer -= Time.unscaledDeltaTime;
-            if (timer > 0 && m.Target == lastTarget && m.Pickup == lastPickup) { UpdateAhead(new Vector2(b.X, b.Z)); return; }
-            timer = .5f; lastTarget = m.Target; lastPickup = m.Pickup;
+            if (timer > 0 && m.Target == lastTarget && m.Pickup == lastPickup && m.Both == lastBoth) { UpdateAhead(new Vector2(b.X, b.Z)); return; }
+            timer = .5f; lastTarget = m.Target; lastPickup = m.Pickup; lastBoth = m.Both;
             var from = new Vector2(b.X, b.Z);
             var fwd = new Vector2(b.Fwd.x, b.Fwd.z);
             var to = new Vector2(m.Target.px, m.Target.pz);
@@ -114,6 +114,7 @@ namespace SariDolmus
             Length += (pts.Count > 1 ? (pts[1] - from).magnitude : 0);
             var mat = m.Pickup ? pickMat : dropMat;
             ribbonR.sharedMaterial = mat; pinR.sharedMaterial = mat;
+            ringR.sharedMaterial = m.Both ? pickMat : pinRing;   // drop + board at the same stop: orange pin, green rim
             float r = Mathf.Max(5f, width * 1.7f);
             pinT.localPosition = new Vector3(to.x, Y + .2f, to.y); pinT.localScale = new Vector3(r, 1, r);
             ringT.localPosition = new Vector3(to.x, Y + .1f, to.y); ringT.localScale = new Vector3(r * 1.3f, 1, r * 1.3f);

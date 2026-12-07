@@ -49,6 +49,8 @@ namespace SariDolmus
         bool seated, fallen;
         int id;
         public int Id => id;
+        /// <summary>Built as a woman (the voice lines are one male voice: a woman's line is shown as text only).</summary>
+        public bool Female { get; private set; }
         GameObject umbrella;
 
         public static Person Create(Transform parent)
@@ -182,6 +184,7 @@ namespace SariDolmus
         void Build(int shirtHex, int pantsHex, int skinHex, int hairHex)
         {
             bool female = H(1) < .48f;
+            Female = female;
             bool elderly = hairHex == 0x999999;
             float h = (female ? .93f : 1f) * (.95f + H(2) * .1f) * (elderly ? .97f : 1f);   // ~1.58–1.83 m
             float w = (female ? .9f : 1f) * (.92f + H(3) * .18f);

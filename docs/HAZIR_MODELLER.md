@@ -12,6 +12,8 @@ kopyalanmamıştı; o gün şoför kolları oyuna girdi (aşağıda "Oyunda kull
 |---|---|---|---|
 | `unity/SariDolmus/Assets/Resources/Models/DriverArms.fbx` (şoförün kolları ve elleri, iç kamerada) | Quaternius **Universal Base Characters [Standard]** → `Base Characters/Unity/Superhero_Male_FullBody.fbx` (gövde, iskelet) ve **Universal Animation Library [Standard]** → `Unity/UAL1_Standard.fbx` içindeki `Driving_Loop` klibi (yalnız duruş olarak) | CC0 1.0 (quaternius.com ve itch.io sayfaları + zip içindeki lisans dosyaları; aşağıdaki tablo) | `blender/make_driver_arms.py`: gövde `Driving_Loop`'un orta karesiyle pozlanır, bu poz dinlenme pozu yapılır, kollar dışındaki her şey silinir, üst kol ve ön kola kumaştan bir gömlek kolu (deriden 1,1 cm dışarıda kopya) eklenir; doku yok, iki düz renk (`Skin`, `Sleeve`). 4.658 üçgen, 65 kemikli iskelet (yalnız kol/el kemiklerinin ağırlığı var). |
 
+| `unity/SariDolmus/Assets/Resources/Models/Moto.fbx` içindeki `Rider` ve `RiderArms` (kurye modunda motosiklet sürücüsü, 2026-12-07) | Aynı iki Quaternius paketi: **Universal Base Characters [Standard]** → `Superhero_Male_FullBody.fbx` (gövde) ve **Universal Animation Library [Standard]** → `UAL1_Standard.fbx` içindeki `Driving_Loop` klibi (yalnız oturuş pozu olarak) | CC0 1.0 (yukarıdaki satırla aynı kaynaklar) | `blender/make_moto.py`: gövde `Driving_Loop`'un orta karesiyle oturtulur, gövde 10°+8° öne eğilir, Blender IK ile bilekler gidon tutamaklarına, ayak bilekleri basamağa çekilir; poz mesh'e pişirilir (FBX'te iskelet yok), üçgenler yarıya indirilir (Decimate 0,5), kemiğe göre beş düz renk verilir (`Jacket`, `Pants`, `Glove`, `Shoes`, `Skin`); kask (kabuk, vizör, çene) betikte üretilir. Kollar ve eldivenler ayrı obje (`RiderArms`): kask kamerasında görünür. Motosiklet, arka kutu ve "SARI PAKET" yazısı tamamen betikle üretilir (hazır model yok, aşağıda "1. Kurye motosikleti"). Toplam 13.591 üçgen (sürücü 4.610 + kollar 2.172). |
+
 - Lisans metinleri: `unity/SariDolmus/Assets/ThirdParty/Quaternius/` (CC0 atıf istemez; kaynağı belli olsun diye duruyor).
 - Kaynak dosyalar git'te değil (`assets-staging/`, `.gitignore`'da). FBX'i yeniden üretmek için bu iki dosya gerekir; betik varsayılan olarak `assets-staging/` altındaki yollarını kullanır (`--ubc`, `--ual` ile değiştirilebilir).
 - Unity tarafı: `Vehicle/DriverArms.cs` (iki kemikli ters kinematik, direksiyonla dönen tutuş, sinyal/korna uzanması). Unity'deki içe aktarma: `ModelImportRules` → Generic iskelet, animasyon yok.
@@ -79,6 +81,8 @@ Ortak notlar (bütün paketler için):
 - **Ölçek:** Bazı Poly Pizza modelleri gerçek boyda değil (aşağıda her biri için ölçülen boy ve gereken çarpan var).
 
 ### 1. Kurye motosikleti (125 cc) + sürücü — hazır CC0 yok
+
+**2026-12-07 durumu:** motosiklet ve arka kutu `blender/make_moto.py` ile betikte yapıldı (aşağıdaki öneriye göre; kask da betikte), sürücü Quaternius CC0 gövdesinden (yukarıda "Oyunda kullanılanlar"). Bu tarihte yeni bir CC0 scooter araması yapılmadı; 2026-12-06'daki sonuç geçerli kabul edildi.
 
 Aranan yerler ve sonuç:
 - Poly Pizza: "scooter / motorcycle / moped / motorbike" aramalarında çıkan 14 motosiklet/scooter modelinin **hepsi

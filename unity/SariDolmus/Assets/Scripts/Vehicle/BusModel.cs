@@ -17,6 +17,13 @@ namespace SariDolmus
         public readonly List<(Transform pivot, Transform spin, bool front)> wheels = new List<(Transform, Transform, bool)>();
         public readonly List<Material> tailMats = new List<Material>();
         public Transform steeringWheel, eyeDriver, eyePassenger, seatDriver;
+        /// <summary>Scooter (VehicleSpec.Bike): the turning handlebar group and the rider's body + helmet (hidden in the
+        /// rider's own camera; his arms, "RiderArms", stay).</summary>
+        public Transform handlebar, rider;
+        Quaternion handlebarRest;
+        /// <summary>The scooter's handlebar and front wheel show this share of the physics steering angle: at walking
+        /// pace the full 38° lock would pull the grips out of the rider's (static) hands.</summary>
+        public const float BikeSteerShown = .6f;
         public readonly List<Transform> seats = new List<Transform>();
         Quaternion steeringRest;
         Transform needleSpeed, needleRpm, dashFan;
@@ -59,7 +66,7 @@ namespace SariDolmus
             {
                 if (t.name.StartsWith("Wheel_"))
                 {
-                    bool front = t.name.EndsWith("FL") || t.name.EndsWith("FR");
+                    bool front = t.name.EndsWith("FL") || t.name.EndsWith("FR") || t.name.EndsWith("_F");   // scooter: Wheel_F / Wheel_R
                     var piv = new GameObject(t.name + "_Pivot").transform;
                     piv.SetParent(transform, false);
                     piv.position = t.position;
@@ -82,6 +89,8 @@ namespace SariDolmus
             eyePassenger = FindDeep(body, "Eye_Passenger");
             seatDriver = FindDeep(body, "Seat_Driver");
             for (int i = 0; i < 32; i++) { var s = FindDeep(body, "Seat_" + i.ToString("00")); if (s) seats.Add(s); }
+            handlebar = FindDeep(body, "Handlebar"); if (handlebar) handlebarRest = handlebar.localRotation;
+            rider = FindDeep(body, "Rider");
 
             foreach (var r in body.GetComponentsInChildren<Renderer>())
                 foreach (var mat in r.materials)
@@ -95,11 +104,18 @@ namespace SariDolmus
                     else if (n.Contains("gauges")) MatLib.SetEmission(mat, MatLib.Hex(0x9fd8c8) * .35f);     // cluster LCDs
                     else if (n.Contains("displaytext")) MatLib.SetEmission(mat, MatLib.Hex(0x8feaff) * 1.2f); // radio + LCD digits
                     else if (n.Contains("ledgreen")) MatLib.SetEmission(mat, MatLib.Hex(0x3cff6a) * 1f);      // A/C indicator
+                    else if (n.StartsWith("amber"))
+                    {   // indicator lenses (and the other amber trim) unlit: TurnSignals' lamp boxes do the flashing; a glowing
+                        // lens looked "on" all the time and hid the flashing rear indicator by day (2026-12-07)
+                        MatLib.SetColor(mat, MatLib.Hex(0x8a4a10)); MatLib.SetEmission(mat, Color.black);
+                    }
+                    else if (n.Contains("headlight") && Spec.Bike) MatLib.SetEmission(mat, MatLib.Hex(0xfff4da) * 1.6f);   // scooters ride with the lamp on
                     else if (n.Contains("woodtrim")) Textured(mat, WoodGrain != null ? WoodGrain : (WoodGrain = MakeWood()));                    // J10 burl trim
                     else if (n.Contains("seatfabric")) Textured(mat, SeatCloth != null ? SeatCloth : (SeatCloth = MakeSeatCloth()));             // speckled seat cloth
                 }
             foreach (var r in GetComponentsInChildren<Renderer>()) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             CollectShopMaterials();
+            if (Spec.Bike) return;   // the scooter has no cabin light, seated driver or route board
 
             // soft cabin light so the interior is readable under the roof's shadow
             var lightGo = new GameObject("CabinLight");
@@ -281,6 +297,7 @@ namespace SariDolmus
         /// </summary>
         public void SetFringe(bool on)
         {
+            if (Spec.Bike) return;
             if (on && fringe == null && body != null)
             {
                 fringe = new GameObject("Sacak").transform;
@@ -308,6 +325,7 @@ namespace SariDolmus
         /// <summary>Rear-window lettering (null = none). Rear glass: centre y 2.03, outer face z ≈ -3.55.</summary>
         public void SetSticker(string text)
         {
+            if (Spec.Bike) return;
             if (!string.IsNullOrEmpty(text) && sticker == null && body != null)
             {
                 sticker = new GameObject("ArkaCamYazisi").transform;
@@ -337,11 +355,16 @@ namespace SariDolmus
             for (int i = 0; i < seated.Count; i++) seated[i].gameObject.SetActive(i < n);
         }
 
-        public void SetDriverVisible(bool v) { if (driver) driver.gameObject.SetActive(v); }
+        public void SetDriverVisible(bool v)
+        {
+            if (driver) driver.gameObject.SetActive(v);
+            if (rider && rider.gameObject.activeSelf != v) rider.gameObject.SetActive(v);
+        }
 
         /// <summary>Turn the steering wheel about its column; ~8:1 ratio to the road wheels.</summary>
         public void SetSteer(float steerRad)
         {
+            if (handlebar) handlebar.localRotation = Quaternion.AngleAxis(steerRad * Mathf.Rad2Deg * BikeSteerShown, Spec.SteerAxis) * handlebarRest;
             if (!steeringWheel) return;
             steeringWheel.localRotation = Quaternion.AngleAxis(-steerRad * Mathf.Rad2Deg * 8f, ColumnAxis) * steeringRest;
         }

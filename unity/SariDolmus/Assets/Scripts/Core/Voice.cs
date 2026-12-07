@@ -28,6 +28,36 @@ namespace SariDolmus
 
         public static bool Has(string key) { if (lines == null) Load(); return lines.ContainsKey(key); }
 
+        /// <summary>Every clip that starts playing (its file name, e.g. "kolay_3"); tests log them.</summary>
+        public static System.Action<string> Played;
+
+        /// <summary>
+        /// One exact variant (file "&lt;key&gt;_&lt;n&gt;"), so the subtitle can quote what is said. False when the file is
+        /// missing or another line is still playing (nothing is cut off or doubled; the subtitle still shows).
+        /// </summary>
+        public static bool PlayExact(string clipName, Vector3 at, float volume = 1f)
+        {
+            if (lines == null) Load();
+            int us = clipName.LastIndexOf('_');
+            if (us <= 0 || !lines.TryGetValue(clipName.Substring(0, us), out var l)) return false;
+            var c = l.Find(x => x.name == clipName);
+            if (c == null) return false;
+            Ensure();
+            if (src.isPlaying) return false;
+            src.transform.position = at; src.clip = c; src.pitch = 1f; src.volume = volume; src.Play();
+            Played?.Invoke(c.name);
+            return true;
+        }
+
+        static void Ensure()
+        {
+            if (src != null) return;
+            var go = new GameObject("VoiceLine");
+            Object.DontDestroyOnLoad(go);
+            src = go.AddComponent<AudioSource>();
+            src.spatialBlend = .5f; src.minDistance = 4; src.maxDistance = 60; src.playOnAwake = false;
+        }
+
         public static void Play(string key, Vector3 at, float volume = 1f)
         {
             if (lines == null) Load();
@@ -45,6 +75,7 @@ namespace SariDolmus
             src.pitch = 1f;   // AudioSource.pitch also changes tempo; variety comes from the SSML pitch in make-voices.ps1
             src.volume = volume;
             src.Play();
+            Played?.Invoke(src.clip.name);
         }
     }
 }

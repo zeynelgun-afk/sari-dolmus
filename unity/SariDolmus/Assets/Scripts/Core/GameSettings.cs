@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.7.3";
+        public const string Current = "0.8.0";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }
@@ -37,6 +37,12 @@ namespace SariDolmus
         /// <summary>Vehicle: 0 Karsan J10 (diesel dolmuş), 1 Karsan e-JEST (electric). Bought and chosen in the shop
         /// (Shop owns the ownership flags); read at scene start (VehicleSpec.Current). Tests: -sdVehicle EJest.</summary>
         public static int Vehicle { get => Mathf.Clamp(Get("Vehicle", 0), 0, VehicleSpec.All.Length - 1); set => Set("Vehicle", value); }
+        /// <summary>Game mode: 0 dolmuş (passengers and stops), 1 kurye (courier scooter: parcels from shops to doors,
+        /// People/Courier.cs). The wallet and the shop upgrades are shared (garaj.json). A new key: older saves read 0.
+        /// Tests: -sdMode Kurye.</summary>
+        public static int Mode { get => Mathf.Clamp(Get("Mode", 0), 0, 1); set => Set("Mode", value); }
+        public static bool Courier => Mode == 1;
+        public static readonly string[] ModeNames = { "Dolmuş", "Kurye" };
         /// <summary>Master volume 0..100 % (AudioListener.volume; VoiceChat's ducking multiplies it).</summary>
         public static float MasterVolume { get => Mathf.Clamp(Get("MasterVol", 100), 0, 100) / 100f; set => Set("MasterVol", Mathf.RoundToInt(Mathf.Clamp01(value) * 100)); }
         /// <summary>Street ambience 0..100 % (city hum, gulls, crickets, distant honks); 0 = silent.</summary>
@@ -74,6 +80,7 @@ namespace SariDolmus
         static int TestValue(string k, int def) => k == "AutoTime" || k == "AutoWeather" || k == "CheckUpdates" ? 0 : k == "Season" ? (int)SeasonMode.Summer
                                                    : k == "Quality" ? 2   // tests stay on fixed "Orta" (comparable telemetry)
                                                    : k == "Vehicle" ? (TestArg("-sdVehicle") == "EJest" ? 1 : 0)
+                                                   : k == "Mode" ? (TestArg("-sdMode") == "Kurye" ? 1 : 0)
                                                    : k == "Online" ? (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdOnline") >= 0 ? 1 : 0) : def;
 
         static string TestArg(string name)

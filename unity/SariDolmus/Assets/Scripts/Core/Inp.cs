@@ -40,6 +40,7 @@ namespace SariDolmus
         public static bool SignalLeftDown => D(Key.Q);
         public static bool SignalRightDown => D(Key.E);
         public static bool HazardDown => D(Key.F);
+        public static bool NextTargetDown => D(Key.Tab);   // kurye: next order
         public static bool MouseHeld => Mouse.current != null && Mouse.current.leftButton.isPressed;
         public static bool ClickDown => Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
         public static Vector2 MousePos => Mouse.current != null ? Mouse.current.position.ReadValue() : new Vector2(-1, -1);
@@ -68,6 +69,7 @@ namespace SariDolmus
         public static bool SignalLeftDown => Input.GetKeyDown(KeyCode.Q);
         public static bool SignalRightDown => Input.GetKeyDown(KeyCode.E);
         public static bool HazardDown => Input.GetKeyDown(KeyCode.F);
+        public static bool NextTargetDown => Input.GetKeyDown(KeyCode.Tab);
         public static bool MouseHeld => Input.GetMouseButton(0);
         public static bool ClickDown => Input.GetMouseButtonDown(0);
         public static Vector2 MousePos => Input.mousePosition;

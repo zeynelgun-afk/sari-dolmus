@@ -22,6 +22,8 @@ namespace SariDolmus
         public int Flashes { get; private set; }       // tests
         public int AutoCancels { get; private set; }   // tests
         public bool Freeze;                            // tests: hold the current flash phase for a screenshot
+        /// <summary>Online: lit lamps this instant (bit 0 left, bit 1 right); other drivers' copies follow it.</summary>
+        public int NetState => (LeftLit ? 1 : 0) | (RightLit ? 2 : 0);
 
         Game game;
         BusController bus;
@@ -37,23 +39,16 @@ namespace SariDolmus
         {
             game = g; bus = b;
             var body = b.model != null ? b.model.body : null;
-            // saturated orange and moderate HDR: at x6 the tonemapper burnt the lamps to white
-            var mat = MatLib.Emissive(MatLib.Hex(0xff8a00), MatLib.Hex(0xff6a00), 3.2f);
-            mat.name = "IndicatorOn";
+            var sp = b.Spec;
+            var built = BuildLamps(body != null ? body : transform, sp);
+            float y0 = -BusModel.BodyPivotY;
             for (int i = 0; i < 2; i++)
             {
                 float u = i == 0 ? -1 : 1;   // Unity +x = right (Blender JS x is the left: Unity x = -JS x)
-                float y0 = -BusModel.BodyPivotY;
-                var sp = b.Spec; var m = new Vector3(u, 1, 1);
-                lamps[i] = new[]
-                {
-                    Lamp(body, mat, Vector3.Scale(sp.IndFront, m) + Vector3.up * y0, sp.IndFrontSize),   // front, under the headlamp
-                    Lamp(body, mat, Vector3.Scale(sp.IndSide, m) + Vector3.up * y0, sp.IndSideSize),     // side repeater
-                    Lamp(body, mat, Vector3.Scale(sp.IndRear, m) + Vector3.up * y0, sp.IndRearSize),     // rear cluster
-                };
+                lamps[i] = built[i];
                 var lg = new GameObject(i == 0 ? "IndicatorLightL" : "IndicatorLightR");
                 lg.transform.SetParent(body != null ? body : transform, false);
-                lg.transform.localPosition = new Vector3(u * 1.15f, .7f + y0, 0);
+                lg.transform.localPosition = new Vector3(u * (sp.Bike ? .45f : 1.15f), .7f + y0, 0);
                 var l = lg.AddComponent<Light>();
                 l.type = LightType.Point; l.color = MatLib.Hex(0xff9a2a); l.range = 4.5f; l.intensity = 1.6f; l.shadows = LightShadows.None;
                 l.enabled = false;
@@ -67,12 +62,41 @@ namespace SariDolmus
             tick = Click("SignalTick", 2300f, .9f); tock = Click("SignalTock", 1700f, .7f);
         }
 
-        Renderer Lamp(Transform parent, Material m, Vector3 pos, Vector3 size)
+        static Material lampMat;
+
+        /// <summary>
+        /// The six lamp boxes (per side: front, side repeater, rear) on a vehicle body (BusModel.body), off; also used
+        /// for other drivers' vans online. They sit just proud of the model's amber lenses (VehicleSpec.Ind*).
+        /// 2026-12-07 ("arka ışığında sinyaller çalışmıyor"): the e-JEST's rear and side boxes were inside the model's
+        /// lenses (never seen), and in daylight the lit boxes (pale yellow, HDR ×3.2) barely differed from the model's
+        /// own always-glowing amber; now the lenses are dark amber when off (BusModel) and the lit lamp a saturated
+        /// orange (emission (1, 0.16, 0) × 3.6: still orange-yellow after tonemapping, ×6 white was the old failure).
+        /// </summary>
+        public static Renderer[][] BuildLamps(Transform body, VehicleSpec sp)
+        {
+            if (lampMat == null) { lampMat = MatLib.Emissive(MatLib.Hex(0xff7a00), new Color(1f, .16f, 0f), 3.6f); lampMat.name = "IndicatorOn"; }
+            var res = new Renderer[2][];
+            float y0 = -BusModel.BodyPivotY;
+            for (int i = 0; i < 2; i++)
+            {
+                var m = new Vector3(i == 0 ? -1 : 1, 1, 1);
+                res[i] = new[]
+                {
+                    Lamp(body, lampMat, Vector3.Scale(sp.IndFront, m) + Vector3.up * y0, sp.IndFrontSize),   // front, under the headlamp
+                    Lamp(body, lampMat, Vector3.Scale(sp.IndSide, m) + Vector3.up * y0, sp.IndSideSize),     // side repeater
+                    Lamp(body, lampMat, Vector3.Scale(sp.IndRear, m) + Vector3.up * y0, sp.IndRearSize),     // rear cluster
+                };
+                foreach (var r in res[i]) r.enabled = false;
+            }
+            return res;
+        }
+
+        static Renderer Lamp(Transform parent, Material m, Vector3 pos, Vector3 size)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = "IndicatorLamp";
             Object.DestroyImmediate(go.GetComponent<Collider>());
-            go.transform.SetParent(parent != null ? parent : transform, false);
+            go.transform.SetParent(parent, false);
             go.transform.localPosition = pos; go.transform.localScale = size;
             var r = go.GetComponent<MeshRenderer>();
             r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -97,6 +121,21 @@ namespace SariDolmus
         }
 
         public void SetSide(int side) { Side = Side == side ? 0 : side; armed = false; if (Side != 0 || Hazard) Restart(); }
+        /// <summary>Tests: where the lamp boxes sit (body space) and whether they are drawn.</summary>
+        public string TestLampReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            string[] part = { "front", "side", "rear" };
+            for (int i = 0; i < 2; i++)
+                for (int k = 0; k < lamps[i].Length; k++)
+                {
+                    var r = lamps[i][k]; if (r == null) continue;
+                    var lp = bus.transform.InverseTransformPoint(r.transform.position);
+                    sb.Append(i == 0 ? "L-" : "R-").Append(part[k]).Append(' ').Append(lp.ToString("F3")).Append(" size ").Append(r.transform.localScale.ToString("F3")).Append(r.enabled ? " on" : " off").Append("; ");
+                }
+            return sb.ToString();
+        }
+
         public void ToggleHazard() { Hazard = !Hazard; if (Hazard || Side != 0) Restart(); }
         void Restart() { phase = 0; Lit = false; }
 

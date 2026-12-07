@@ -26,6 +26,17 @@ namespace SariDolmus
         static readonly int[] ClothCols = { 0xf4f4f0, 0xf4f4f0, 0x9cc3e6, 0xe7a1b8, 0xf2d35b, 0x22325a, 0xc83c32, 0x6fa86a, 0xd9d0c1, 0x4a4a4f };
         static readonly Vector3 DishAim = new Vector3(.35f, .45f, -1f).normalized;   // every dish at the same satellite
 
+        /// <summary>
+        /// The name on sign board i (CityBuilder.ShopSigns): the real shop's type on the real map, otherwise a made-up
+        /// shop from ShopNames; null for the ~12 % blank boards. The courier's shops use the same names.
+        /// </summary>
+        public static string SignName(int i)
+        {
+            if (CityBuilder.ShopSignNames.TryGetValue(i, out var realName)) return realName;
+            if (MatLib.Hash(i, 1, 707) < .12f) return null;
+            return ShopNames[(int)(MatLib.Hash(i, 2, 707) * ShopNames.Length) % ShopNames.Length];
+        }
+
         /// <summary>Tests: what was placed.</summary>
         public int Signs, Laundry, Dishes, Pots;
 
@@ -39,9 +50,8 @@ namespace SariDolmus
             for (int i = 0; i < signs.Count; i++)
             {
                 var s = signs[i];
-                bool real = CityBuilder.ShopSignNames.TryGetValue(i, out var realName);   // real map: the shop that is there
-                if (!real && MatLib.Hash(i, 1, 707) < .12f) continue;   // an old blank board here and there
-                string name = real ? realName : ShopNames[(int)(MatLib.Hash(i, 2, 707) * ShopNames.Length) % ShopNames.Length];
+                string name = SignName(i);
+                if (name == null) continue;   // an old blank board here and there
                 bool lightBoard = s.color == 0xf0f0f0 || s.color == 0xe0a020;
                 Color tc = lightBoard ? MatLib.Hex(0x1d1f24) : MatLib.Hash(i, 3, 707) < .3f ? MatLib.Hex(0xffe08a) : Color.white;
                 Vector3 n = s.rot * Vector3.forward;

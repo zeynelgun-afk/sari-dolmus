@@ -52,18 +52,19 @@ namespace SariDolmus
         {
             bus = b;
             instance = this; StreetSounds = 0;
-            electric = b.Spec.Electric;
-            engOn = Src(electric ? MotorClip(true) : EngineClip(true), true, 0f, .7f);
-            engOff = Src(electric ? MotorClip(false) : EngineClip(false), true, 0f, .7f);
+            electric = b.Spec.Electric; bike = b.Spec.Bike;
+            engOn = Src(bike ? ScooterClip(true) : electric ? MotorClip(true) : EngineClip(true), true, 0f, .7f);
+            engOff = Src(bike ? ScooterClip(false) : electric ? MotorClip(false) : EngineClip(false), true, 0f, .7f);
             turbo = Src(ToneClip(1, 0f), true, 0f, .6f);
             roll = Src(NoiseClip(3, .08f, 0f), true, 0f, .5f);
             wind = Src(NoiseClip(4, .35f, 0f), true, 0f, .2f);
             squeal = Src(NoiseClip(5, .25f, 1250f), true, 0f, .6f);
-            horn = Src(HornClip(0), false, .6f, .6f);
+            horn = Src(bike ? (scooterHorn ??= ScooterHornClip()) : HornClip(0), false, .6f, .6f);
             door = Src(DoorClip(), false, .5f, .7f);
             coin = Src(CoinClip(), false, .5f, .3f);
             foreach (var s in new[] { engOn, engOff, turbo, roll, wind, squeal }) s.Play();
             crank = Src(electric ? ReadyChimeClip() : StarterClip(), false, .55f, .6f);
+            if (bike) { crank.pitch = 1.9f; crank.volume = .4f; }   // the small electric starter of a 125: higher, shorter
             EngineRunning = false;   // the start screen's ignition key starts it (Crank); tests call StartGame directly
 
             // distant city hum, non-spatial. Until 0.7.1 this was brown noise at 0.12 whose hard-clamped random walk
@@ -171,7 +172,7 @@ namespace SariDolmus
         public void EngineCatch() { if (EngineRunning) return; EngineRunning = true; if (!electric) catchT = 0; }
 
         /// <summary>Seconds from Crank() to the moment the engine should catch.</summary>
-        public float CrankSeconds => electric ? .35f : .95f;
+        public float CrankSeconds => electric ? .35f : bike ? .55f : .95f;
 
         /// <summary>
         /// Starter motor: a geared whine (~180 Hz, rising as it spins up) with the four cylinders' compression strokes
@@ -247,6 +248,7 @@ namespace SariDolmus
         /// <summary>Shop horn: 0 classic, 1 air horn, 2 melody, 3 small beep. Clips are synthesized once and cached.</summary>
         public void SetHorn(int variant)
         {
+            if (bike) return;   // the scooter keeps its own little horn (the shop's horns are for the dolmuş)
             variant = Mathf.Clamp(variant, 0, HornClips.Length - 1);
             if (HornClips[variant] == null) HornClips[variant] = HornClip(variant);
             horn.Stop(); horn.clip = HornClips[variant];
@@ -261,7 +263,14 @@ namespace SariDolmus
             float flare = 1f;
             if (catchT >= 0) { catchT += dt; flare = 1f + .55f * Mathf.Exp(-catchT * 3.5f) * Mathf.Clamp01(catchT * 12f); if (catchT > 2f) catchT = -1; }
             if (!EngineRunning) master = 0;
-            if (electric)
+            if (bike)
+            {   // single-cylinder scooter: buzzy, rises with the CVT's engine speed, a little louder under throttle
+                engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm * flare / ScooterRefRpm, .22f, 1.75f);
+                engOn.volume = Mathf.Lerp(engOn.volume, (.08f + .30f * load) * master, dt * 10);
+                engOff.volume = Mathf.Lerp(engOff.volume, (.20f - .12f * load) * master, dt * 10);
+                turbo.volume = 0;
+            }
+            else if (electric)
             {   // e-JEST: silent at a standstill; the motor/gear whine rises with speed, louder under power
                 float moving = Mathf.Clamp01(Mathf.Abs(bus.V) / 2f);
                 engOn.pitch = engOff.pitch = Mathf.Clamp(bus.Rpm / MotorRefRpm, .12f, 3f);
@@ -281,13 +290,13 @@ namespace SariDolmus
             float sp = Mathf.Abs(bus.V);
             roll.volume = Mathf.Lerp(roll.volume, Mathf.Clamp01(sp / 25f) * .25f, dt * 6);
             roll.pitch = .7f + sp * .02f;
-            wind.volume = Mathf.Lerp(wind.volume, Mathf.Clamp01(sp * sp / 900f) * (cameraInside ? .12f : .3f), dt * 4);
+            wind.volume = Mathf.Lerp(wind.volume, Mathf.Clamp01(sp * sp / 900f) * (bike ? (cameraInside ? .42f : .3f) : cameraInside ? .12f : .3f), dt * 4);   // in a helmet the wind roars
             squeal.volume = Mathf.Lerp(squeal.volume, bus.Slide > .3f && sp > 4 ? .25f * bus.Slide : 0, dt * 10);
             squeal.pitch = .9f + sp * .01f;
 
             // inside: the cabin muffles the street, the open door lets it in
             if (listenerLp)
-                listenerLp.cutoffFrequency = Mathf.Lerp(listenerLp.cutoffFrequency, cameraInside ? Mathf.Lerp(2600f, 9000f, doorT) : 22000f, dt * 6);
+                listenerLp.cutoffFrequency = Mathf.Lerp(listenerLp.cutoffFrequency, cameraInside && !bike ? Mathf.Lerp(2600f, 9000f, doorT) : bike && cameraInside ? 9000f : 22000f, dt * 6);
 
             float people = Mathf.Min(aboard, 6);
             float talk = cameraInside ? people * .03f : people * .014f * doorT;
@@ -350,6 +359,50 @@ namespace SariDolmus
 
         bool electric;
         const float MotorRefRpm = 3000f;   // rpm the electric motor loops were synthesized at
+
+        bool bike;
+        static AudioClip scooterHorn;
+        const float ScooterRefRpm = 6000f;   // rpm the scooter loops were synthesized at: 50 firings/s
+
+        /// <summary>
+        /// 125 cc single-cylinder four-stroke at ScooterRefRpm: one firing every second turn = 50 Hz. Each firing is a
+        /// sharp exhaust pulse ringing in the small silencer (~380 and ~760 Hz), on top of a buzzy series of 50 Hz
+        /// harmonics; ON-load adds intake roar and more pulse. Integer cycles in 1 s → seamless loop.
+        /// </summary>
+        static AudioClip ScooterClip(bool onLoad)
+        {
+            int n = Rate; var d = new float[n];
+            var rnd = new System.Random(onLoad ? 23 : 24);
+            const float f0 = ScooterRefRpm / 60f / 2f;   // 50 Hz
+            float lp = 0;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / Rate;
+                float ph = t * f0 - Mathf.Floor(t * f0), since = ph / f0;   // seconds since the last firing
+                float w = 2 * Mathf.PI * f0 * t;
+                float buzz = 0;
+                for (int h = 1; h <= 14; h++) buzz += Mathf.Sin(w * h + h * 1.7f) / Mathf.Pow(h, onLoad ? .75f : 1.1f);
+                float ring = (Mathf.Sin(2 * Mathf.PI * 380f * since) * .7f + Mathf.Sin(2 * Mathf.PI * 760f * since + 1f) * .3f) * Mathf.Exp(-since * (onLoad ? 70f : 110f));
+                lp += (((float)rnd.NextDouble() - .5f) - lp) * (onLoad ? .45f : .2f);
+                float pulse = Mathf.Exp(-since * 160f);
+                d[i] = (buzz * (onLoad ? .16f : .12f) + ring * (onLoad ? .55f : .35f) + lp * pulse * (onLoad ? .9f : .4f)) * .42f;
+            }
+            return Make(onLoad ? "ScooterOn" : "ScooterOff", d);
+        }
+
+        /// <summary>Scooter horn: a small electric "meep", two buzzing tones (~420 / 510 Hz), 0.4 s.</summary>
+        static AudioClip ScooterHornClip()
+        {
+            int n = (int)(Rate * .4f); var d = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / Rate, env = Mathf.Clamp01(t / .01f) * Mathf.Clamp01((.4f - t) / .04f);
+                float a = Mathf.Sin(2 * Mathf.PI * 420f * t), b = Mathf.Sin(2 * Mathf.PI * 510f * t);
+                float sq = Mathf.Clamp(a * 3f, -1, 1) * .5f + Mathf.Clamp(b * 3f, -1, 1) * .5f;   // diaphragm buzz
+                d[i] = sq * env * .32f;
+            }
+            return Make("ScooterHorn", d);
+        }
 
         /// <summary>
         /// Electric drive at MotorRefRpm: the motor's electrical whine (4 pole pairs → 200 Hz and harmonics), the

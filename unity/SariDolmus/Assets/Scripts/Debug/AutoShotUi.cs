@@ -74,6 +74,20 @@ namespace SariDolmus
             hud.TestShowTip(-1);
         }
 
+        /// <summary>The opening animation (UI/Intro.cs) at its start, middle and end: drawn by a test overlay.</summary>
+        IEnumerator IntroShots()
+        {
+            if (Application.isBatchMode) yield break;
+            var intro = Intro.CreateForTest();
+            foreach (var (tt, name) in new[] { (.35f, "00a_intro_0_start"), (1.3f, "00a_intro_1_middle"), (2.0f, "00a_intro_2_drive"), (2.75f, "00a_intro_3_end") })
+            {
+                intro.TestT = tt; yield return RealWait(.25f);
+                yield return ScreenWithHud(name);
+            }
+            Destroy(intro.gameObject);
+            Log("intro: test frames saved (boot path: -sdIntroBoot)");
+        }
+
         /// <summary>Game over card (end of the run: it locks the van).</summary>
         IEnumerator OverShot(Game game)
         {

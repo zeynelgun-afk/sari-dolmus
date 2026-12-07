@@ -60,7 +60,7 @@ namespace SariDolmus
                 && GUIUtility.keyboardControl == 0 && string.IsNullOrEmpty(GameSettings.PlayerName)) { key.Refuse(); focusName = true; }
 
             Logo(W / 2, 34);
-            Ui.Shadowed(new Rect(0, 166, W, 24), Game.Osm ? "Adana · Çukurova · Huzurevleri" : "Hayali şehir", 17, new Color(1, 1, 1, .92f), true, 1);
+            Ui.Shadowed(new Rect(0, 166, W, 24), (Game.Courier ? "Kurye modu · " : "") + (Game.Osm ? "Adana · Çukurova · Huzurevleri" : "Hayali şehir"), 17, new Color(1, 1, 1, .92f), true, 1);
 
             // the key: bottom centre
             var kc = new Vector2(W / 2, H - 178); const float kr = 70;
@@ -162,12 +162,28 @@ namespace SariDolmus
             string map = Game.Osm ? "Adana · Huzurevleri" : "Hayali şehir";
             if (Chip(ref x, y, Ui.Icon.Map, "Harita", map, true, out bool hm)) { GameSettings.Map = 1 - GameSettings.Map; game.LoadMap(); }
             if (hm) ChipTip(W, y, Game.Osm ? "Tıkla: hayali şehre geç" : "Tıkla: Adana haritasına geç");
-            // vehicle: cycle through the owned ones (the scene is rebuilt around it)
-            int cur = game.bus.Spec.Id, next = -1;
-            for (int k = 1; k < VehicleSpec.All.Length && next < 0; k++) { int id = (cur + k) % VehicleSpec.All.Length; if (game.shop.OwnsVehicle(id)) next = id; }
+            // vehicle: cycle through the owned ones (the scene is rebuilt around it); kurye mode rides the scooter
             x -= 10;
-            if (Chip(ref x, y, Ui.Icon.Bus, "Araç", game.bus.Spec.Name, next >= 0, out bool hv) && next >= 0) game.SwitchVehicle(next);
-            if (hv) ChipTip(W, y, next >= 0 ? "Tıkla: " + VehicleSpec.All[next].Name + " ile çık" : "e-JEST sanayide (B tuşu) " + Shop.VehiclePrice[1].ToString("N0", Tr) + " TL");
+            if (Game.Courier)
+            {
+                Chip(ref x, y, Ui.Icon.Moto, "Araç", game.bus.Spec.Name, false, out bool hb);
+                if (hb) ChipTip(W, y, "Kurye modunda 125 cc motosikletle dağıtım yaparsın");
+            }
+            else
+            {
+                int cur = game.bus.Spec.Id, next = -1;
+                for (int k = 1; k < VehicleSpec.All.Length && next < 0; k++) { int id = (cur + k) % VehicleSpec.All.Length; if (game.shop.OwnsVehicle(id)) next = id; }
+                if (Chip(ref x, y, Ui.Icon.Bus, "Araç", game.bus.Spec.Name, next >= 0, out bool hv) && next >= 0) game.SwitchVehicle(next);
+                if (hv) ChipTip(W, y, next >= 0 ? "Tıkla: " + VehicleSpec.All[next].Name + " ile çık" : "e-JEST sanayide (B tuşu) " + Shop.VehiclePrice[1].ToString("N0", Tr) + " TL");
+            }
+            // mode: dolmuş (passengers) or kurye (parcels on a scooter); the same wallet. The scene restarts in the other mode.
+            x -= 10;
+            if (Chip(ref x, y, Game.Courier ? Ui.Icon.Box : Ui.Icon.Bus, "Mod", GameSettings.ModeNames[Game.Courier ? 1 : 0], true, out bool hmo))
+            {
+                GameSettings.Mode = Game.Courier ? 0 : 1;
+                game.Restart();
+            }
+            if (hmo) ChipTip(W, y, Game.Courier ? "Tıkla: dolmuş moduna geç (yolcu taşı)" : "Tıkla: kurye moduna geç (motosikletle paket dağıt, aynı kasa)");
             var up = Updater.Instance;
             if (up != null && up.Available != null)
             {
@@ -203,7 +219,12 @@ namespace SariDolmus
             Ui.Rect(new Rect(0, 0, W, H), new Color(.02f, .03f, .04f, .55f));
             if (page != Page.None) { DrawPage(W, H); return; }
             var m = game.mission;
-            if (m.Money != pauseMoney || m.Aboard != pauseAboard) { pauseMoney = m.Money; pauseAboard = m.Aboard; pauseLine = "Kasa " + m.Money.ToString("N0", Tr) + " TL · Yolcu " + m.Aboard + "/" + Mission.Cap; }
+            int second = game.courier != null ? game.courier.Delivered * 100 + game.courier.Carried : m.Aboard;
+            if (m.Money != pauseMoney || second != pauseAboard)
+            {
+                pauseMoney = m.Money; pauseAboard = second;
+                pauseLine = "Kasa " + m.Money.ToString("N0", Tr) + " TL · " + (game.courier != null ? "Teslim " + game.courier.Delivered + " · Paket " + game.courier.Carried + "/" + Courier.MaxOrders : "Yolcu " + m.Aboard + "/" + Mission.Cap);
+            }
             float w = 400, h = 374;
             var r = new Rect(W / 2 - w / 2, H / 2 - h / 2, w, h);
             Ui.Card(r);
@@ -404,18 +425,50 @@ namespace SariDolmus
             (new[] { "Esc" }, "Mola"),
         };
 
+        static readonly (string[] keys, string text)[] RideKeys =
+        {
+            (new[] { "W", "S" }, "Gaz · fren (dururken S geri)"),
+            (new[] { "A", "D" }, "Gidon: virajda yatarak döner"),
+            (new[] { "Boşluk" }, "İki fren birden"),
+            (new[] { "Q", "E" }, "Sol / sağ sinyal"),
+            (new[] { "F" }, "Dörtlü"),
+            (new[] { "H" }, "Korna"),
+            (new[] { "Y" }, "Arcade yardımı"),
+        };
+        static readonly (string[] keys, string text)[] CourierKeys =
+        {
+            (new[] { "C" }, "Kamera: dış / üst / kask"),
+            (new[] { "Fare" }, "Sürükle: etrafa bak · teker: yakınlaş"),
+            (new[] { "M" }, "Büyük harita: siparişler ve rota"),
+            (new[] { "Tab" }, "Sonraki siparişi hedef yap"),
+            (new[] { "B" }, "Sanayi: yükseltme, boya"),
+            (new[] { "N", "K" }, "Gün saati · hava durumu"),
+            (new[] { "V" }, "Bas-konuş (online)"),
+            (new[] { "Esc" }, "Mola"),
+        };
+
         void HowToPage(float W, float H)
         {
             var r = PageCard(W, H, 940, 640, "Nasıl oynanır");
-            Ui.Label(new Rect(r.x + 32, r.y + 70, r.width - 64, 24), "Duraktaki yolcuyu al, gideceği durağa bırak, kasayı doldur.", 17, Ui.Sub);
+            bool cr = Game.Courier;
+            Ui.Label(new Rect(r.x + 32, r.y + 70, r.width - 64, 24), cr ? "Dükkândan paketi al, müşterinin kapısına götür, paket başı para kazan."
+                                                                        : "Duraktaki yolcuyu al, gideceği durağa bırak, kasayı doldur.", 17, Ui.Sub);
             float colW = (r.width - 64 - 40) / 2, y0 = r.y + 112;
-            KeyColumn(r.x + 32, y0, colW, "SÜRÜŞ", DriveKeys);
-            KeyColumn(r.x + 32 + colW + 40, y0, colW, "KAMERA VE OYUN", GameKeys);
+            KeyColumn(r.x + 32, y0, colW, "SÜRÜŞ", cr ? RideKeys : DriveKeys);
+            KeyColumn(r.x + 32 + colW + 40, y0, colW, "KAMERA VE OYUN", cr ? CourierKeys : GameKeys);
             // rules
             float ry = r.yMax - 86 - 104;
             Ui.Round(new Rect(r.x + 24, ry, r.width - 48, 96), new Color(1, 1, 1, .05f), 12);
-            Rule(r.x + 44, ry + 10, Ui.Green, "Yeşil halkalı durakta dur: kapı kendiliğinden açılır, yolcular biner, ücret elden gelir.");
-            Rule(r.x + 44, ry + 38, MatLib.Hex(0xff8a1f), "Turuncu halkalı durakta dur: yolcu iner. Sarsmadan götürürsen bahşiş bırakır.");
+            if (cr)
+            {
+                Rule(r.x + 44, ry + 10, Ui.Green, "Yeşil halkalı dükkânın önünde dur: paket kutuya konur. Aynı anda 3 paket taşıyabilirsin.");
+                Rule(r.x + 44, ry + 38, MatLib.Hex(0xff8a1f), "Turuncu halkalı kapıda dur: teslim et. Erken gelirsen bahşiş, geç kalırsan ya da çarparsan kesinti.");
+            }
+            else
+            {
+                Rule(r.x + 44, ry + 10, Ui.Green, "Yeşil halkalı durakta dur: kapı kendiliğinden açılır, yolcular biner, ücret elden gelir.");
+                Rule(r.x + 44, ry + 38, MatLib.Hex(0xff8a1f), "Turuncu halkada yolcu iner (turuncu-yeşilde önce inen, sonra binen). Sarsmazsan bahşiş var.");
+            }
             Rule(r.x + 44, ry + 66, Ui.Red, "Kırmızı ışıkta geçmek −50 TL. Yayaya çarpmak oyunu bitirir.");
             if (Ui.Button(new Rect(r.xMax - 32 - 170, r.yMax - 70, 170, 48), "Tamam", Ui.Kind.Primary, 19)) page = Page.None;
         }
@@ -440,17 +493,22 @@ namespace SariDolmus
         }
 
         // ---------- first-play tips ----------
-        enum Tip { Drive, Arrow, Stop, Drop, Signal, Shop, Camera, Count }
-        static readonly string[][] TipKeys = { new[] { "W", "A", "S", "D" }, new[] { "M" }, new string[0], new string[0], new[] { "Q", "E" }, new[] { "B" }, new[] { "C" } };
+        // new tips go at the end: the seen-bits (HintsSeen) of older saves keep their meaning
+        enum Tip { Drive, Arrow, Stop, Drop, Signal, Shop, Camera, Collect, Deliver, Orders, Count }
+        static readonly string[][] TipKeys = { new[] { "W", "A", "S", "D" }, new[] { "M" }, new string[0], new string[0], new[] { "Q", "E" }, new[] { "B" }, new[] { "C" },
+                                               new string[0], new string[0], new[] { "Tab" } };
         static readonly string[] TipText =
         {
             "W gaz, S fren, A ile D direksiyon. Boşluk el freni.",
             "Üstteki ok yolcunun durağını gösterir. M: büyük harita ve rota.",
             "Yeşil halkanın içinde dur: kapı kendiliğinden açılır, yolcular biner.",
-            "Yolcuyu turuncu halkalı durağa götür ve dur. Sert fren ve virajdan hoşlanmazlar.",
+            "Yolcuyu turuncu halkalı durağa götür ve dur. Halka turuncu-yeşilse önce inen iner, sonra bekleyen biner.",
             "Dönerken sinyal ver: Q sol, E sağ. Direksiyon düzelince kendisi söner.",
             "Kasada para birikti: B ile sanayiye git, motoru, lastikleri ya da boyayı yenile.",
             "C ile kamerayı değiştir: dışarıdan, üstten, şoför koltuğundan, yolcu koltuğundan.",
+            "Yeşil halkalı dükkânın önünde dur: paket arkadaki kutuya konur.",
+            "Paketi turuncu halkalı kapıya götür ve dur. Hızlı gelirsen bahşiş var; çarparsan paket hasar görür.",
+            "Soldaki listede siparişlerin ve kalan süre. Aynı anda 3 paket taşıyabilirsin; Tab ile hedefi değiştir.",
         };
         int tipShown = -1; float tipT, driveTime;
         /// <summary>Tests: show a tip even though tests never show them on their own.</summary>
@@ -465,8 +523,11 @@ namespace SariDolmus
             {
                 case Tip.Drive: return driveTime > 1.5f;
                 case Tip.Arrow: return driveTime > 12f;
-                case Tip.Stop: return m.Pickup && m.Target != null && new Vector2(m.Target.px - b.X, m.Target.pz - b.Z).sqrMagnitude < 45f * 45f;
-                case Tip.Drop: return !m.Pickup && m.Aboard > 0 && m.DoorT < .05f;
+                case Tip.Stop: return !Game.Courier && m.Pickup && m.Target != null && new Vector2(m.Target.px - b.X, m.Target.pz - b.Z).sqrMagnitude < 45f * 45f;
+                case Tip.Drop: return !Game.Courier && !m.Pickup && m.Aboard > 0 && m.DoorT < .05f;
+                case Tip.Collect: return Game.Courier && m.Pickup && m.Target != null && new Vector2(m.Target.px - b.X, m.Target.pz - b.Z).sqrMagnitude < 45f * 45f;
+                case Tip.Deliver: return Game.Courier && game.courier.Carried > 0;
+                case Tip.Orders: return Game.Courier && game.courier.Orders.Count >= 2;
                 case Tip.Signal: return driveTime > 20f && Mathf.Abs(b.Steer) > .25f && Mathf.Abs(b.V) > 2f && game.signals != null && game.signals.Side == 0;
                 case Tip.Shop: return driveTime > 30f && m.Money >= 400;
                 case Tip.Camera: return driveTime > 75f;
@@ -474,7 +535,7 @@ namespace SariDolmus
             return false;
         }
 
-        static readonly Tip[] TipOrder = { Tip.Stop, Tip.Drop, Tip.Drive, Tip.Arrow, Tip.Signal, Tip.Shop, Tip.Camera };
+        static readonly Tip[] TipOrder = { Tip.Stop, Tip.Drop, Tip.Collect, Tip.Deliver, Tip.Drive, Tip.Orders, Tip.Arrow, Tip.Signal, Tip.Shop, Tip.Camera };
 
         void TickHints(float dt)
         {
@@ -502,11 +563,13 @@ namespace SariDolmus
             float a = Mathf.Clamp01(tipT / .35f) * Mathf.Clamp01((7.5f - tipT) / .5f);
             Ui.Alpha = a;
             float w = Mathf.Min(430, W * .4f), slide = (1 - a) * -24;
-            string text = TipText[tipShown];
+            string text = Game.Courier && tipShown == (int)Tip.Arrow ? "Üstteki ok sıradaki dükkânı ya da teslim adresini gösterir. M: büyük harita ve rota."
+                        : Game.Courier && tipShown == (int)Tip.Camera ? "C ile kamerayı değiştir: dışarıdan, üstten, kasktan."
+                        : TipText[tipShown];   // kurye: no stops / passenger seats in the wording
             var keys = TipKeys[tipShown];
             float textH = Ui.Height(text, 16, w - 44);
             float h = 40 + (keys.Length > 0 ? 38 : 0) + textH + 12;
-            var r = new Rect(16 + slide, 196, w, h);   // under the stats and level with nothing: the nav street line ends at y 178
+            var r = new Rect(16 + slide, game.courier != null ? OrderListBottom + 10 : 196, w, h);   // under the stats and level with nothing: the nav street line ends at y 178 (kurye: under the order list)
             Ui.Round(new Rect(r.x + 2, r.y + 4, w, h), new Color(0, 0, 0, .25f), 14);
             Ui.Round(r, Ui.Panel, 14);
             Ui.Round(new Rect(r.x, r.y + 12, 4, h - 24), Ui.Yellow, 2);

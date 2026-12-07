@@ -39,6 +39,10 @@ namespace SariDolmus
         /// bubble around the dolmuş, the online channel differs.</summary>
         public static bool OsmBig;
         public OsmCity osmCity;
+        /// <summary>Kurye mode (GameSettings.Mode 1): the courier scooter (VehicleSpec.Moto) delivers parcels from shops
+        /// to doors (People/Courier.cs); the dolmuş passengers and stops are off. Fixed for the scene's lifetime.</summary>
+        public static bool Courier;
+        public Courier courier;   // kurye mode only
         public Windscreen windscreen;
         public Mirrors mirrors;
         public DriverArms arms;
@@ -76,14 +80,20 @@ namespace SariDolmus
             // tests: the scene named by -sdMap (the editor's PlaySnapshots opens it already; a built game switches here)
             var args = System.Environment.GetCommandLineArgs();
             int mi = System.Array.IndexOf(args, "-sdMap");
-            if (GameSettings.IsTest) want = mi >= 0 && mi + 1 < args.Length ? args[mi + 1] : UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != want && Application.CanStreamedLevelBeLoaded(want))
+            string active = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            if (GameSettings.IsTest) want = mi >= 0 && mi + 1 < args.Length ? args[mi + 1] : active == Intro.BootScene ? "SampleScene" : active;
+            // players start in the tiny generated Boot scene: the game's own opening plays while the map loads (Intro)
+            if (active == Intro.BootScene && !GameSettings.IsTest && !Intro.Done && Application.CanStreamedLevelBeLoaded(want)) { Intro.Begin(want); return; }
+            if (active != want && Application.CanStreamedLevelBeLoaded(want))
             {
                 UnityEngine.SceneManagement.SceneManager.LoadScene(want);
                 return;
             }
             new GameObject("SariDolmus").AddComponent<Game>();
         }
+
+        /// <summary>Intro: the opening ended without a scene to activate (fallback); build the game now.</summary>
+        public static void SpawnAfterIntro() { Intro.Done = true; Spawn(); }
 
         /// <summary>Reload the scene: rebuilds everything from scratch (statics are reset in Awake).</summary>
         public void Restart()
@@ -144,7 +154,8 @@ namespace SariDolmus
             sun = ApplyLighting(baked);
 
             // real map (OpenStreetMap, docs/HARITA_OSM.md) in its own scene; the made-up grid city elsewhere
-            VehicleSpec.Current = VehicleSpec.ById(GameSettings.Vehicle);   // J10 or e-JEST (chosen in the shop)
+            Courier = GameSettings.Courier;
+            VehicleSpec.Current = Courier ? VehicleSpec.Moto : VehicleSpec.ById(GameSettings.Vehicle);   // J10 or e-JEST (chosen in the shop); kurye: the scooter
             RoadNet.Current = null;
             Osm = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == OsmScene;
             OsmBig = false;
@@ -239,9 +250,12 @@ namespace SariDolmus
             gameObject.AddComponent<ReflectionProbeWarmup>();
             atmosphere = gameObject.AddComponent<Atmosphere>();
             atmosphere.Init(this, sun, postProfile);
-            if (bus.model.body != null) { windscreen = bus.model.gameObject.AddComponent<Windscreen>(); windscreen.Init(bus.model, bus); }   // rain + wipers
-            mirrors = Mirrors.Create(this, cam);   // working rear-view and side mirrors (driver's seat only)
-            arms = DriverArms.Create(this, bus);   // hands on the wheel in the driver's-seat view
+            if (!bus.Spec.Bike)   // the scooter has no windscreen, cab mirrors or steering wheel (its rider is in the model)
+            {
+                if (bus.model.body != null) { windscreen = bus.model.gameObject.AddComponent<Windscreen>(); windscreen.Init(bus.model, bus); }   // rain + wipers
+                mirrors = Mirrors.Create(this, cam);   // working rear-view and side mirrors (driver's seat only)
+                arms = DriverArms.Create(this, bus);   // hands on the wheel in the driver's-seat view
+            }
             // distance culling the GPU Resident Drawer does not do itself (fully fogged small stuff, detail distance)
             var far = FarCull.Create(this, cam);
             var cityRoot = Osm ? osmCity.transform : (GameObject.Find(BakedCityName)?.transform ?? transform.Find("City"));
@@ -256,6 +270,7 @@ namespace SariDolmus
             shopScreen.Init(this, shop, cam);
 
             if (Osm) { mapRoute = MapRoute.Create(this); mission.Route = mapRoute; }   // GPS route on the map (real road graph)
+            if (Courier) { courier = new GameObject("Courier").AddComponent<Courier>(); courier.transform.SetParent(transform, false); courier.Build(this); }
             gameObject.AddComponent<Hud>().Init(this);
             Updater.Create(gameObject);   // checks GitHub for a newer release (installed builds only)
             Online.Create(this);          // other drivers via Supabase Realtime (Settings → Online)
@@ -559,13 +574,14 @@ namespace SariDolmus
             long t0 = TestClock.ElapsedTicks;
             if (Started && !frozen) bus.Tick(dt);
             mission.Tick(dt, Started && !frozen);
+            if (courier != null) courier.Tick(dt, Started && !frozen && !IsOver);
             long t1 = TestClock.ElapsedTicks;
             if (!frozen && (TestSkip & 1) == 0) traffic.Tick(dt);
             long t2 = TestClock.ElapsedTicks;
             if (!frozen && (TestSkip & 2) == 0) pedestrians.Tick(dt);
             long t3 = TestClock.ElapsedTicks;
             TestMsBusMission = (float)((t1 - t0) * TickMs); TestMsTraffic = (float)((t2 - t1) * TickMs); TestMsPeople = (float)((t3 - t2) * TickMs);
-            while (finesSeen < Traffic.RedLightFines) { finesSeen++; mission.Money -= 50; }
+            while (finesSeen < Traffic.RedLightFines) { finesSeen++; mission.Money -= 50; if (courier != null) courier.Fines++; }
             if (ShopOpen)
             {
                 // showroom: slow orbit in real time while the world is frozen

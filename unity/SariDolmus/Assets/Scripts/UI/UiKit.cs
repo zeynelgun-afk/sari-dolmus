@@ -118,8 +118,8 @@ namespace SariDolmus
         public static float Height(string s, int size, float width) { measure.text = s; return Style(size, false, 0, true).CalcHeight(measure, width); }
 
         // ---------- icons (64², white on clear, tinted when drawn) ----------
-        public enum Icon { Gear, Help, Power, Back, Close, Bus, Map }
-        static readonly Texture2D[] icons = new Texture2D[7];
+        public enum Icon { Gear, Help, Power, Back, Close, Bus, Map, Box, Moto }
+        static readonly Texture2D[] icons = new Texture2D[9];
 
         public static void DrawIcon(Rect rc, Icon i, Color c)
         {
@@ -192,6 +192,25 @@ namespace SariDolmus
                     float win = Mathf.Max(Mathf.Abs(u + .04f) - .64f, Mathf.Abs(v - .26f) - .13f);
                     float wheel = Mathf.Min(Mathf.Sqrt((u + .45f) * (u + .45f) + (v + .36f) * (v + .36f)), Mathf.Sqrt((u - .45f) * (u - .45f) + (v + .36f) * (v + .36f))) - .19f;
                     return Mathf.Min(Mathf.Max(body, -win), wheel);
+                }
+                case Icon.Box:
+                {
+                    // parcel: a box, the lid's fold line cut across it and the tape's two edges cut down from the top
+                    float bx = Mathf.Max(Mathf.Abs(u) - .62f, Mathf.Abs(v + .05f) - .5f);
+                    float fold = Mathf.Abs(v - .2f) - .045f;
+                    float tape = Mathf.Max(Mathf.Abs(Mathf.Abs(u) - .13f) - .04f, .2f - v);
+                    return Mathf.Max(bx, -Mathf.Min(fold, tape));
+                }
+                case Icon.Moto:
+                {
+                    // side view of a scooter: two wheels, a low floor, the leg shield and bars, the top box at the back
+                    float wheel = Mathf.Min(Mathf.Sqrt((u + .55f) * (u + .55f) + (v + .45f) * (v + .45f)), Mathf.Sqrt((u - .55f) * (u - .55f) + (v + .45f) * (v + .45f))) - .24f;
+                    float body = Seg(u, v, -.62f, -.1f, .05f, -.25f) - .13f;
+                    float rear = Mathf.Max(Mathf.Abs(u + .38f) - .3f, Mathf.Abs(v + .02f) - .14f);
+                    float shield = Seg(u, v, .3f, -.28f, .42f, .38f) - .09f;
+                    float bars = Seg(u, v, .3f, .45f, .55f, .45f) - .06f;
+                    float box = Mathf.Max(Mathf.Abs(u + .62f) - .2f, Mathf.Abs(v - .3f) - .2f);
+                    return Mathf.Min(Mathf.Min(Mathf.Min(wheel, body), Mathf.Min(rear, shield)), Mathf.Min(bars, box));
                 }
                 case Icon.Map:
                 {

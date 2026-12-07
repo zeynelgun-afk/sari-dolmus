@@ -344,13 +344,15 @@ namespace SariDolmus
 
         void BuildHeadlights()
         {
-            headlights = new Light[2];
-            for (int i = 0; i < 2; i++)
+            int lamps = game.bus.Spec.Bike ? 1 : 2;   // the scooter has one headlamp, on the bar cowl
+            headlights = new Light[lamps];
+            for (int i = 0; i < lamps; i++)
             {
                 var go = new GameObject("Headlight");
                 go.transform.SetParent(game.bus.model.body, false);
                 var hp = game.bus.Spec.Headlight;
                 go.transform.localPosition = new Vector3(i == 0 ? -hp.x : hp.x, hp.y - BusModel.BodyPivotY, hp.z);   // VehicleSpec
+                if (lamps == 1) { go.transform.SetParent(game.bus.model.handlebar != null ? game.bus.model.handlebar : game.bus.model.body, true); }   // turns with the bars
                 go.transform.localRotation = Quaternion.Euler(6, 0, 0);
                 var l = go.AddComponent<Light>();
                 l.type = LightType.Spot; l.spotAngle = 55; l.innerSpotAngle = 25; l.range = 45; l.intensity = 0;

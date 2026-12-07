@@ -24,6 +24,7 @@ Alt klasörlerin kendi notları var: [unity/CLAUDE.md](unity/CLAUDE.md), [blende
 - Windows kurulumu:
   - derleme (kopya projede, editör açık olabilir): `$env:SD_BUILD_OUT='<MUTLAK>\Build\SariDolmus'; tools/unity-test.ps1 method SariDolmus.EditorTools.BuildWindows.Build` (çıktı yolu ortam değişkeniyle verilir; `-File` ile çağrılan betiğe dizi argüman geçmiyor). İlk derleme shader'lar yüzünden ~11 dk.
   - tek dosya kurulum: `tools/make-installer.ps1` → `dist/SariDolmus_Kurulum_<sürüm>.exe` (Windows'un IExpress'i; kullanıcı klasörüne kurar, yönetici gerekmez, Uygulamalar listesinde kaldırıcı var; `/Q` sessiz kurar)
+  - derleme Unity açılış ekranını kapatır ve sahne listesinin başına üretilmiş boş `Boot` sahnesini koyar (oyunun kendi açılışı, `UI/Intro.cs`); iki platformda da aynı `BuildWindows.Run`.
   - sürüm tek yerde: `GameVersion.Current` (`Assets/Scripts/Core/GameSettings.cs`); menülerde görünür, derleme `bundleVersion`'a yazar
   - yayın + otomatik güncelleme: `tools/release.ps1 -Version x.y.z` (git + `gh` gerekir, `GameVersion.UpdateRepo` dolu olmalı). Kurulu oyun açılışta GitHub'daki son sürümü denetler, menüde "Güncelle" çıkar, kurulum dosyasını indirip sessizce kurar.
   - kurulu oyunu test etmek: `Build\SariDolmus\SariDolmus.exe -sdShots <MUTLAK_klasör>` (AutoShot oyuncuda da çalışır)

@@ -25,6 +25,10 @@ namespace SariDolmus
         public float Rpm = 800, Throttle, EngineLoad;
         public int Gear = 1;           // 1..5, -1 = reverse
         public float LastImpact;       // m/s of the last hard hit, consumed by camera shake
+        /// <summary>Hard hit (m/s): the courier's parcels take damage (Courier).</summary>
+        public event System.Action<float> Crashed;
+        /// <summary>Two-wheeler only: how far the model leans into the corner (rad, + = right). Physics stays upright.</summary>
+        public float Lean;
         public static bool ArcadeAssist;   // Y key: more grip, stronger ESC
 
         // ---- shop upgrades (set by Shop.ApplyPerformance; 1/0 = factory) ----
@@ -68,6 +72,8 @@ namespace SariDolmus
             col.sharedMaterial = pm;
             rb.ResetInertiaTensor();
             rb.centerOfMass = new Vector3(0, .9f, .1f);    // CoG ≈ 0.9 m (est.), slightly forward (engine)
+            // the scooter cannot fall: roll and pitch are frozen and only the model leans (Visuals); arcade by design
+            if (S.Bike) { rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ; rb.centerOfMass = new Vector3(0, .55f, 0); }
             float hx = S.Track / 2;
             mounts[0] = new Vector3(-hx, S.WheelR + S.RestLen * .6f, S.FrontZ); mounts[1] = new Vector3(hx, S.WheelR + S.RestLen * .6f, S.FrontZ);
             mounts[2] = new Vector3(-hx, S.WheelR + S.RestLen * .6f, S.RearZ); mounts[3] = new Vector3(hx, S.WheelR + S.RestLen * .6f, S.RearZ);
@@ -83,11 +89,39 @@ namespace SariDolmus
             float steerIn = Locked || !InputEnabled ? 0 : ((Inp.Right ? 1 : 0) - (Inp.Left ? 1 : 0));
             // speed-sensitive steering rate & range (heavy van: slower at speed)
             float speed = Mathf.Abs(V);
-            float range = Mathf.Lerp(1f, .35f, Mathf.InverseLerp(5, 30, speed));
-            steerSmooth = Mathf.MoveTowards(steerSmooth, steerIn * range, dt * (steerIn == 0 ? 3.5f : 2.2f));
+            float range = S.Bike ? BikeSteerRange(speed) : Mathf.Lerp(1f, .35f, Mathf.InverseLerp(5, 30, speed));
+            steerSmooth = Mathf.MoveTowards(steerSmooth, steerIn * range, dt * (steerIn == 0 ? (S.Bike ? 5f : 3.5f) : (S.Bike ? 3.4f : 2.2f)));
             Steer = steerSmooth * S.MaxSteerDeg * Mathf.Deg2Rad;
             ReadState();
             Visuals(dt);
+        }
+
+        /// <summary>
+        /// Scooter steering: at walking pace the full 38° lock (tight U-turns), at speed only as much as the lateral
+        /// grip a leaning rider can use (~7.5 m/s², ~37° lean; arcade assist 8.5): the bike carves instead of sliding.
+        /// </summary>
+        float BikeSteerRange(float v)
+        {
+            float aMax = ArcadeAssist ? 8.5f : 7.5f;
+            return Mathf.Min(1f, Mathf.Atan(S.WheelBase * aMax / Mathf.Max(v * v, .01f)) / (S.MaxSteerDeg * Mathf.Deg2Rad));
+        }
+
+        /// <summary>
+        /// CVT scooter drive force (N at the rear wheel): constant power PowerW up to the traction cap MaxDriveForce,
+        /// cut towards TopSpeed; in "reverse" the rider walks it back (slow). Also sets the engine speed for the sound:
+        /// the centrifugal clutch holds ~5000 rpm from a standstill and the variator lets it climb with speed.
+        /// </summary>
+        float BikeDrive(float vLong, float dt)
+        {
+            float v = Mathf.Abs(vLong);
+            float f = Gear > 0
+                ? Throttle * Mathf.Min(S.MaxDriveForce, S.PowerW / Mathf.Max(v, 1f)) * TorqueMul * Mathf.Clamp01((S.TopSpeed - v) / 2f)
+                : Throttle * 260f * Mathf.Clamp01((1.6f - v) / .6f) * -1f;
+            float k = Mathf.Clamp01(v / S.TopSpeed);
+            float target = Throttle > .05f ? Mathf.Lerp(5200f, 8800f, Mathf.Sqrt(k)) + 600f * Throttle : S.IdleRpm + 5200f * k;
+            Rpm = Mathf.Lerp(Rpm, target, dt * (Throttle > .05f ? 7f : 3f));
+            EngineLoad = Throttle * (1f - .4f * k);
+            return f;
         }
 
         void FixedUpdate()
@@ -107,9 +141,13 @@ namespace SariDolmus
             else if (Gear < 0 && up && vLong > -.5f) Gear = 1;
             float throttle = Gear > 0 ? (up ? 1 : 0) : (dn ? 1 : 0);
             float brakeIn = Gear > 0 ? (dn ? 1 : 0) : (up ? 1 : 0);
-            Throttle = Mathf.MoveTowards(Throttle, throttle, dt * 3f);
+            Throttle = Mathf.MoveTowards(Throttle, throttle, dt * (S.Bike ? 5f : 3f));
+            if (S.Bike && hb) brakeIn = 1f;   // Space: both scooter brakes (no handbrake slide on two wheels)
 
             // ---- engine & gearbox (automatic) ----
+            float driveForce = 0;
+            if (S.Bike) driveForce = BikeDrive(vLong, dt);
+            else {
             float rearSpin = Mathf.Abs(vLong) / S.WheelR;                       // rad/s, no wheelspin model
             float ratio = Gear > 0 ? S.Gears[Gear - 1] : S.ReverseGear;
             float wheelRpm = rearSpin * 60f / (2 * Mathf.PI);
@@ -124,8 +162,9 @@ namespace SariDolmus
                 else if (Rpm < S.DownRpm && Gear > 1) { Gear--; shiftTimer = .35f; }
             }
             float engineTorque = S.Torque(Rpm) * TorqueMul * Throttle * (shiftTimer > .25f ? .25f : 1f) * (Rpm > S.CutRpm ? 0 : 1);
-            float driveForce = engineTorque * ratio * S.FinalDrive * S.DriveEff / S.WheelR;   // total at the rear axle
+            driveForce = engineTorque * ratio * S.FinalDrive * S.DriveEff / S.WheelR;   // total at the rear axle
             EngineLoad = Mathf.Clamp01(engineTorque / S.PeakTorque);
+            }
 
             // ---- suspension ----
             var load = loadBuf;   // reused buffer: FixedUpdate runs 100x/s, no per-step garbage
@@ -179,7 +218,7 @@ namespace SariDolmus
                 float vl = Vector3.Dot(pv, wFwd), vt = Vector3.Dot(pv, wRight);
                 float fz = Mathf.Max(load[i], 0);
                 float grip = mu * fz;
-                bool handbrake = hb && !front && !Locked;
+                bool handbrake = hb && !front && !Locked && !S.Bike;
                 if (handbrake) grip *= .55f;
 
                 // lateral: brush-like saturation on slip angle
@@ -197,6 +236,7 @@ namespace SariDolmus
                 else if (brake > 0 && Mathf.Abs(throttle) < .1f) fx -= vl * fz * .8f;  // hold still
                 else if (Mathf.Abs(throttle) < .1f && Mathf.Abs(vl) < .5f) fx -= vl * fz * .5f;   // auto hold: the settling bounce used to leave the van creeping (e-JEST ~0.2 m/s)
                 fx -= vl * fz * RollRes * .05f;
+                if (S.Bike && !front && throttle < .1f && Mathf.Abs(vl) > 1f) fx -= Mathf.Sign(vl) * 45f;   // CVT engine braking
 
                 // friction circle
                 float mag = Mathf.Sqrt(fx * fx + fy * fy);
@@ -216,7 +256,15 @@ namespace SariDolmus
             float wanted = vLong * Mathf.Tan(Steer) / S.WheelBase;
             float err = yawRate - wanted;
             float escGain = ArcadeAssist ? 2.5f : 1.2f;
-            if (!hb && Mathf.Abs(vLong) > 4 && Mathf.Abs(err) > .25f)
+            if (S.Bike)
+            {   // arcade scooter: the yaw follows the handlebar (bicycle geometry, capped by the corner's grip). At walking
+                // pace the tyre model alone barely turned it (radius 7–20 m at full lock, AutoShot 2026-12-07): the
+                // 38° front wheels mostly braked and the rear tyres were busy with the drive force
+                float lim = (ArcadeAssist ? 8.5f : 7.5f) / Mathf.Max(Mathf.Abs(vLong), .5f);
+                float want = Mathf.Clamp(wanted, -lim, lim);
+                rb.AddTorque(upV * (want - yawRate) * rb.inertiaTensor.y * 8f, ForceMode.Force);
+            }
+            else if (!hb && Mathf.Abs(vLong) > 4 && Mathf.Abs(err) > .25f)
                 rb.AddTorque(-upV * err * rb.mass * escGain, ForceMode.Force);
 
             Slide = Mathf.Lerp(Slide, Mathf.Clamp01((maxRearLat - 1.2f) / 3f), dt * 8f);
@@ -229,7 +277,7 @@ namespace SariDolmus
             rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
             var p = new Vector3(x, .05f, z); var r = Quaternion.Euler(0, heading * Mathf.Rad2Deg, 0);
             rb.position = p; rb.rotation = r; transform.SetPositionAndRotation(p, r);
-            Gear = 1; Rpm = S.IdleRpm; Throttle = 0; steerSmooth = 0; Steer = 0;
+            Gear = 1; Rpm = S.IdleRpm; Throttle = 0; steerSmooth = 0; Steer = 0; Lean = 0;
             ReadState();
         }
 
@@ -255,6 +303,13 @@ namespace SariDolmus
         {
             if (model == null) return;
             model.body.localRotation = Quaternion.identity;   // real roll/pitch comes from the rigidbody
+            if (S.Bike)
+            {   // lean into the corner like a rider: tan(lean) = lateral acceleration / g; upright at walking pace
+                float target = Mathf.Atan(V * YawRate / 9.81f) * Mathf.Clamp01(Mathf.Abs(V) / 2.5f);
+                float lim = S.LeanMaxDeg * Mathf.Deg2Rad;
+                Lean = Mathf.Lerp(Lean, Mathf.Clamp(target, -lim, lim), 1f - Mathf.Exp(-dt * 7f));
+                model.transform.localRotation = Quaternion.Euler(0, 0, -Lean * Mathf.Rad2Deg);   // about the ground line
+            }
             for (int i = 0; i < model.wheels.Count && i < 4; i++)
             {
                 var w = model.wheels[i];
@@ -264,7 +319,7 @@ namespace SariDolmus
                 w.pivot.localPosition = lp;
                 w.spin.Rotate(Vector3.right, (wheelSpin[k] - shownSpin[k]) * Mathf.Rad2Deg, Space.Self);   // keeps the imported rest rotation
                 shownSpin[k] = wheelSpin[k];
-                if (w.front) w.pivot.localRotation = Quaternion.Euler(0, Steer * Mathf.Rad2Deg, 0);
+                if (w.front) w.pivot.localRotation = Quaternion.Euler(0, Steer * Mathf.Rad2Deg * (S.Bike ? BusModel.BikeSteerShown : 1f), 0);
             }
             model.SetBrakeLights(Braking || Gear < 0);
             model.SetSteer(Steer);
@@ -278,7 +333,7 @@ namespace SariDolmus
                 if (skT > .025f)
                 {
                     skT = 0;
-                    for (int i = 2; i < 4; i++)
+                    for (int i = 2; i < (S.Bike ? 3 : 4); i++)
                     {
                         var wp = transform.TransformPoint(new Vector3(mounts[i].x, 0, mounts[i].z));
                         skids.Add(wp.x, wp.z, Mathf.Atan2(Vx, Vz));
@@ -289,14 +344,14 @@ namespace SariDolmus
         }
 
         /// <summary>Model wheels are named Wheel_FL/FR/RL/RR; vehicle left = -x in Unity.</summary>
-        static int WheelIndex(string n) => n.Contains("FL") ? 0 : n.Contains("FR") ? 1 : n.Contains("RL") ? 2 : 3;
+        static int WheelIndex(string n) => n.Contains("FL") ? 0 : n.Contains("FR") ? 1 : n.Contains("RL") ? 2 : n.EndsWith("_F") ? 0 : n.EndsWith("_R") ? 2 : 3;   // scooter: Wheel_F / Wheel_R
 
         void OnCollisionEnter(Collision c)
         {
             float rel = c.relativeVelocity.magnitude;
             var tag = c.collider.GetComponentInParent<TrafficCarRef>();
             if (tag != null) { tag.car.stun = 1.5f; tag.car.v = 0; }
-            if (rel > 6) { Hud.Toast("Dikkat! Çarptın.", urgent: true); LastImpact = rel; }
+            if (rel > 6) { Hud.Toast("Dikkat! Çarptın.", urgent: true); LastImpact = rel; Crashed?.Invoke(rel); }
         }
     }
 

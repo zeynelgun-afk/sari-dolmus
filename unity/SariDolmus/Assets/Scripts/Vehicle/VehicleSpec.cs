@@ -40,6 +40,12 @@ namespace SariDolmus
         // the normal driving view (on the box itself it was 51° right / 39° up, off screen, 2026-12-06).
         // MirrorSideSkirt: the outside mirror's housing reaches this far below the glass (covers the model's head).
         public Vector3 MirrorCentre, MirrorCentreMount, MirrorSide; public Vector2 MirrorCentreSize, MirrorSideSize; public float MirrorSideSkirt;
+        // two-wheeler (kurye mode, VehicleSpec.Moto): BusController drives it with roll and pitch frozen (it never falls)
+        // and leans only the model into corners; a CVT scooter pulls with constant power (PowerW) up to MaxDriveForce
+        // and stops at TopSpeed (m/s). SteerAxis: the handlebar's turning axis (body space, pointing up the fork).
+        public bool Bike; public float PowerW, MaxDriveForce, TopSpeed, LeanMaxDeg; public Vector3 SteerAxis;
+        // chase camera distance / look height and the online name tag height (1 / 1.2 / 3.7 for the vans)
+        public float CamScale = 1f, CamLookY = 1.2f, TagY = 3.7f;
 
         public static readonly VehicleSpec J10 = new VehicleSpec
         {
@@ -57,7 +63,7 @@ namespace SariDolmus
             Board = new Vector3(0, 2.36f, 2.74f), Fringe = new Vector3(0, 2.50f, 2.775f), Sticker = new Vector3(0, 2.36f, -3.562f),
             CabinLight = new Vector3(0, 2.55f, -.8f),
             IndFront = new Vector3(.68f, .88f, 3.131f), IndFrontSize = new Vector3(.31f, .075f, .006f),
-            IndSide = new Vector3(1.028f, .92f, 2.88f), IndSideSize = new Vector3(.006f, .055f, .125f),
+            IndSide = new Vector3(1.031f, .92f, 2.88f), IndSideSize = new Vector3(.006f, .055f, .125f),   // model Marker face x 1.025
             IndRear = new Vector3(.87f, 1.0f, -3.603f), IndRearSize = new Vector3(.135f, .185f, .006f),
             Headlight = new Vector3(.68f, 1.05f, 3.2f),
             GaugeMaxKmh = 200f, GaugeMaxRpm = 5000f,
@@ -92,8 +98,10 @@ namespace SariDolmus
             Board = new Vector3(0, 2.28f, 2.42f), Fringe = new Vector3(0, 2.40f, 2.45f), Sticker = new Vector3(0, 2.05f, -2.935f),
             CabinLight = new Vector3(0, 2.45f, -.5f),
             IndFront = new Vector3(.74f, .80f, 2.94f), IndFrontSize = new Vector3(.22f, .06f, .006f),
-            IndSide = new Vector3(1.035f, .80f, 2.35f), IndSideSize = new Vector3(.006f, .05f, .12f),
-            IndRear = new Vector3(.86f, 1.05f, -2.935f), IndRearSize = new Vector3(.12f, .16f, .006f),
+            // make_ejest.py: Marker (±1.0275, .80, 2.35) 0.05 wide → face 1.0525; rear Indicator (±.86, 1.18, z -2.93)
+            // 0.04 deep → face -2.95. Until 2026-12-07 both boxes sat inside those lenses (y 1.05 / z -2.935, x 1.035)
+            IndSide = new Vector3(1.056f, .80f, 2.35f), IndSideSize = new Vector3(.006f, .055f, .105f),
+            IndRear = new Vector3(.86f, 1.18f, -2.954f), IndRearSize = new Vector3(.145f, .175f, .006f),
             Headlight = new Vector3(.72f, 1.02f, 2.95f),
             GaugeMaxKmh = 100f, GaugeMaxRpm = 8000f,
             FactoryPaint = MatLib.Hex(0x2f6fc4),
@@ -103,9 +111,41 @@ namespace SariDolmus
             MirrorSide = new Vector3(1.27f, 1.95f, 2.52f), MirrorSideSize = new Vector2(.20f, .30f),
         };
 
+        /// <summary>
+        /// Kurye mode's 125 cc courier scooter (blender/make_moto.py; Blender (x, y, z) = Unity (x, z, y)). Class values
+        /// (Honda Activa 125 / Mondial / Kuba type, est.): ~120 kg + rider 75 kg, wheelbase 1.30 m, 12–13" wheels
+        /// (r ≈ 0.27 m), ~9 kW. Arcade: 11 kW with a 760 N traction cap (0–50 km/h ≈ 4 s, the dolmuş needs ~8 s),
+        /// 95 km/h governor, 38° lock (turning radius ~1.7 m at walking pace). Not in All: the shop never sells it and
+        /// GameSettings.Vehicle never points at it; kurye mode picks it (Game.Awake). Online: k = 2 (older clients map
+        /// unknown ids to the J10).
+        /// </summary>
+        public static readonly VehicleSpec Moto = new VehicleSpec
+        {
+            Id = 2, Model = "Moto", Name = "Kurye motoru", Bike = true,
+            EmptyMass = 195f, WheelBase = 1.30f, Track = .30f, WheelR = .27f, FrontZ = .64f, RearZ = -.66f, MaxSteerDeg = 38f,
+            FinalDrive = 1f, Gears = new[] { 1f }, ReverseGear = -1f,
+            IdleRpm = 1700, CutRpm = 9800, UpRpm = 99999, DownRpm = 0, PeakTorque = 1f,
+            PowerW = 11000f, MaxDriveForce = 760f, TopSpeed = 26.4f, LeanMaxDeg = 42f,
+            CdA = .55f, SpringK = 9600f, DamperC = 900f, RestLen = .15f, AntiRoll = 0f, MaxBrakeForce = 1900f,
+            Torque = _ => 1f,
+            ColCenter = new Vector3(0, .85f, -.12f), ColSize = new Vector3(.62f, 1.1f, 2.0f),
+            HitHalfX = .45f, HitRearZ = -1.05f, HitFrontZ = 1.0f, AroundAhead = 1.5f, AroundSide = .8f,
+            DoorZ = 0f,
+            // make_moto.py: apron indicators (±0.19, y .555, z .86), rear ones (±0.13, -1.005, .73); no side repeaters
+            IndFront = new Vector3(.19f, .86f, .572f), IndFrontSize = new Vector3(.07f, .04f, .006f),
+            IndSide = new Vector3(.19f, .86f, .572f), IndSideSize = Vector3.zero,
+            IndRear = new Vector3(.13f, .73f, -1.022f), IndRearSize = new Vector3(.06f, .04f, .006f),
+            Headlight = new Vector3(0f, 1.05f, .62f),
+            GaugeMaxKmh = 120f, GaugeMaxRpm = 10000f,
+            FactoryPaint = MatLib.Hex(0xc62f2a),
+            // fork from the handlebar clamp (0, z 1.06, y .43) to the front axle (0, .27, .64), pointing up
+            SteerAxis = new Vector3(0, .79f, -.21f).normalized,
+            CamScale = .52f, CamLookY = 1.1f, TagY = 2.45f,
+        };
+
         public static readonly VehicleSpec[] All = { J10, EJest };
         public static VehicleSpec Current = J10;
-        public static VehicleSpec ById(int id) => id >= 0 && id < All.Length ? All[id] : J10;
+        public static VehicleSpec ById(int id) => id == Moto.Id ? Moto : id >= 0 && id < All.Length ? All[id] : J10;
 
         /// <summary>J10 2.3 L: 240 Nm (plateau 1800–2600 rpm, est.), 71 kW @ 3600 rpm (≈ 188 Nm), cut ~4000.</summary>
         static float J10Torque(float rpm)

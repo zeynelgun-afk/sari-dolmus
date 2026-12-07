@@ -155,6 +155,7 @@ namespace SariDolmus
             var rt = full ? bigRT : mapRT;
             if (mapCam.targetTexture != rt) mapCam.targetTexture = rt;
             if (game.mapRoute != null) game.mapRoute.SetZoom(mapCam.orthographicSize);
+            MapOrtho = mapCam.orthographicSize; MapUpDeg = full ? 0 : b.H * Mathf.Rad2Deg;
             // The map camera draws the city a second time (measured 2026-12-06, Radeon 890M, power-saver: ~1.5 ms GPU
             // and up to ~4 ms main thread). While the world runs the minimap is redrawn every second frame (30 Hz at
             // 60 fps; it moves < 1 px per frame); while it stands still (pause, big map, shop, game over) only for two
@@ -167,6 +168,9 @@ namespace SariDolmus
         }
 
         bool mapStill, mapFull; int mapFresh = 2;
+        /// <summary>The map camera's half height (m) and the minimap's heading-up turn (deg; 0 on the big map): map
+        /// markers outside MapRoute (the courier's order pins) scale and turn with them.</summary>
+        public static float MapOrtho = 70, MapUpDeg;
         /// <summary>Tests (PerfBench legacy A/B): redraw the map every frame as before.</summary>
         public static bool MapEveryFrame;
 
@@ -215,11 +219,37 @@ namespace SariDolmus
         /// <summary>Bus marker centred on `c` (HUD units), rotated `deg` clockwise (0 = nose up).</summary>
         void DrawBus(Vector2 c, float deg, float len)
         {
-            if (busIcon == null) busIcon = MakeBusIcon();
+            if (busIcon == null) busIcon = Game.Courier ? MakeMotoIcon() : MakeBusIcon();
             var old = GUI.matrix;
             GUI.matrix = old * Matrix4x4.TRS(c, Quaternion.Euler(0, 0, deg), Vector3.one) * Matrix4x4.TRS(-c, Quaternion.identity, Vector3.one);
             GUI.DrawTexture(new Rect(c.x - len / 4, c.y - len / 2, len / 2, len), busIcon);
             GUI.matrix = old;
+        }
+
+        /// <summary>Kurye map marker: the scooter from above, nose up — red body, dark seat, the yellow top box at the
+        /// back and the handlebar across the front (same 32 × 64 frame as the dolmuş icon; drawn narrower by its shape).</summary>
+        static Texture2D MakeMotoIcon()
+        {
+            const int Wd = 32, Ht = 64;
+            var t = new Texture2D(Wd, Ht, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var ink = new Color(.07f, .08f, .1f, 1); var paint = MatLib.Hex(0xd23a30); var seat = new Color(.12f, .12f, .13f, 1); var box = MatLib.Hex(0xf5b400);
+            for (int y = 0; y < Ht; y++)
+                for (int x = 0; x < Wd; x++)
+                {
+                    float u = x + .5f, v = y + .5f;   // v: 0 = rear (bottom), Ht = nose (top)
+                    float cx = Mathf.Clamp(u, 13, 19), cy = Mathf.Clamp(v, 12, 56);
+                    float d = Mathf.Sqrt((u - cx) * (u - cx) + (v - cy) * (v - cy)) - 4.5f;          // slim body
+                    float bx = Mathf.Max(Mathf.Abs(u - 16) - 9.5f, Mathf.Abs(v - 11) - 8.5f);           // top box
+                    float bar = Mathf.Max(Mathf.Abs(u - 16) - 12.5f, Mathf.Abs(v - 49) - 1.6f);         // handlebar
+                    Color c = Color.clear;
+                    if (bx < 0) c = bx > -1.4f ? ink : box;
+                    else if (d < 0) c = d > -1.4f ? ink : (v > 22 && v < 40 ? seat : paint);
+                    else if (bar < 0) c = ink;
+                    else if (Mathf.Min(Mathf.Min(d, bx), bar) < 1.2f) c = new Color(0, 0, 0, .35f * (1 - Mathf.Min(Mathf.Min(d, bx), bar) / 1.2f));
+                    t.SetPixel(x, y, c);
+                }
+            t.Apply(false, true);
+            return t;
         }
 
         Texture2D arrowTex;
@@ -271,10 +301,10 @@ namespace SariDolmus
                 // built and measured only when the target changes ("Şehit Jandarma Sefa İzbudak Sokak · yolcu indir"
                 // is ~400 px: it ran out of the old fixed 300 px box)
                 navName ??= new GUIStyle(navS) { fontSize = 15, wordWrap = false, clipping = TextClipping.Overflow };
-                if (!ReferenceEquals(m.Target.name, navFor) || m.Pickup != navPickup)
+                if (!ReferenceEquals(m.Target.name, navFor) || m.Pickup != navPickup || m.Both != navBoth)
                 {
-                    navFor = m.Target.name; navPickup = m.Pickup;
-                    navLine = navFor + (navPickup ? " · yolcu al" : " · yolcu indir");
+                    navFor = m.Target.name; navPickup = m.Pickup; navBoth = m.Both;
+                    navLine = navFor + (Game.Courier ? (navPickup ? " · paketi al" : " · teslim et") : navBoth ? " · yolcu indir, sonra al" : navPickup ? " · yolcu al" : " · yolcu indir");
                     measureC.text = navLine; navLineW = Mathf.Max(300, navName.CalcSize(measureC).x + 24);
                 }
                 float lw = Mathf.Min(navLineW, W - 40);
@@ -283,7 +313,7 @@ namespace SariDolmus
             }
         }
         GUIStyle navName, mapLegend;
-        string navFor, navLine; bool navPickup; float navLineW;
+        string navFor, navLine; bool navPickup, navBoth; float navLineW;
         static string RouteKm(float m) => m < 1000 ? Mathf.RoundToInt(m / 10) * 10 + " m" : (m / 1000f).ToString("F1") + " km";
 
         /// <summary>Indicator tell-tales above the speedometer: green arrows flashing with the lamps (Q / E / F).</summary>
@@ -338,8 +368,19 @@ namespace SariDolmus
             GUI.Label(new Rect(24, 16, 90, 20), "Kasa", small);
             GUI.Label(new Rect(24, 34, 100, 40), m.Money + " TL", big);   // default font has no ₺ glyph
             Box(new Rect(122, 14, 100, 62), new Color(1, 1, 1, .92f));
-            GUI.Label(new Rect(132, 16, 90, 20), "Yolcu", small);
-            GUI.Label(new Rect(132, 34, 100, 40), m.Aboard + "/" + Mission.Cap, big);
+            var cr = game.courier;
+            if (cr != null)
+            {   // kurye: parcels in the top box
+                int carried = cr.Carried;
+                if (carried != shownCarried) { shownCarried = carried; carriedText = carried + "/" + Courier.MaxOrders; }
+                GUI.Label(new Rect(132, 16, 90, 20), "Paket", small);
+                GUI.Label(new Rect(132, 34, 100, 40), carriedText, big);
+            }
+            else
+            {
+                GUI.Label(new Rect(132, 16, 90, 20), "Yolcu", small);
+                GUI.Label(new Rect(132, 34, 100, 40), m.Aboard + "/" + Mission.Cap, big);
+            }
             if (game.Started) GUI.Label(new Rect(16, 78, 220, 20), "B: Sanayi (mağaza)", small);
             var online = Online.Instance;
             // both lines are as wide as their text (measured only when it changes): five 16-letter driver names ran
@@ -353,10 +394,12 @@ namespace SariDolmus
             }
 
             // mission
-            string mt = m.Pickup ? "Yeşil durağa git, yolcu al" : "Turuncu durakta yolcuları indir";
+            string mt = cr != null ? (m.Target == null ? "Sipariş bekleniyor…" : m.Pickup ? "Yeşil dükkâna git, paketi al" : "Turuncu kapıya git, paketi teslim et")
+                      : m.Both ? "Turuncu-yeşil durak: önce inen, sonra binen" : m.Pickup ? "Yeşil durağa git, yolcu al" : "Turuncu durakta yolcuları indir";
             float mw = 420; Box(new Rect(W / 2 - mw / 2, 14, mw, 40), Ink);
             GUI.Label(new Rect(W / 2 - mw / 2, 14, mw, 40), mt, mission);
             if (game.Started && !game.MapOpen) NavArrow(W);
+            if (cr != null && !game.MapOpen) OrderList(cr);
 
             // minimap (heading-up) / big map
             if (game.MapOpen)
@@ -369,7 +412,8 @@ namespace SariDolmus
                 var at = new Vector2(W / 2 + b.X / half * s / 2, H / 2 - b.Z / half * s / 2);
                 if (at.x > W / 2 - s / 2 && at.x < W / 2 + s / 2 && at.y > H / 2 - s / 2 && at.y < H / 2 + s / 2) DrawBus(at, b.H * Mathf.Rad2Deg, 44);
                 string legend = game.mapRoute != null && game.mapRoute.HasRoute
-                    ? (m.Pickup ? "Yeşil yol: yolcuya giden rota" : "Turuncu yol: ineceği durağa rota") + " · " + RouteKm(game.mapRoute.Length) + " · Kapatmak için M"
+                    ? (cr != null ? (m.Pickup ? "Yeşil yol: dükkâna rota" : "Turuncu yol: teslim adresine rota") + " · numaralı noktalar siparişler"
+                                  : m.Both ? "Turuncu yol: inecekler ve binecekler aynı durakta" : m.Pickup ? "Yeşil yol: yolcuya giden rota" : "Turuncu yol: ineceği durağa rota") + " · " + RouteKm(game.mapRoute.Length) + " · Kapatmak için M"
                     : "Kapatmak için M";
                 GUI.Label(new Rect(W / 2 - s / 2, H / 2 + s / 2 + 4, s, 24), legend, mapLegend ??= new GUIStyle(body) { normal = { textColor = Color.white }, fontStyle = FontStyle.Bold });
             }
@@ -380,7 +424,7 @@ namespace SariDolmus
                 GUI.DrawTexture(new Rect(W - s - 14, 14, s, s), mapRT);
                 // dolmuş marker at map centre offset (camera is 18 m ahead of the bus); the van is ~7 m long
                 float k = s / (2 * 70f);
-                DrawBus(new Vector2(W - s - 14 + s / 2, 14 + s / 2 + 18 * k), 0, Mathf.Max(22, 7 * k * 1.6f));
+                DrawBus(new Vector2(W - s - 14 + s / 2, 14 + s / 2 + 18 * k), 0, Mathf.Max(22, (cr != null ? 2.2f : 7) * k * 1.6f));
             }
 
             // speedometer
@@ -408,6 +452,51 @@ namespace SariDolmus
 
             if (!game.IsOver || toastUrgent) DrawToast(W, H);   // last: over the menus too (cheat feedback); passengers' chatter not over the game-over card
         }
+
+        // ---------- kurye: the order list (left, under the stats) ----------
+        int shownCarried = -1; string carriedText = "";
+        /// <summary>Bottom of the order list (HUD units): the first-play tip card goes below it.</summary>
+        public float OrderListBottom;
+        readonly string[] rowText = new string[Courier.MaxOrders], rowTime = new string[Courier.MaxOrders];
+        readonly int[] rowNo = new int[Courier.MaxOrders], rowSec = new int[Courier.MaxOrders];
+        readonly bool[] rowPicked = new bool[Courier.MaxOrders];
+        GUIStyle rowS, rowTimeS, rowHeadS;
+
+        /// <summary>Up to three rows: number badge (green = collect, orange = deliver, outline = the target), shop →
+        /// address, pay, time left (red when under 30 s or late). Strings are rebuilt only when a row changes.</summary>
+        void OrderList(Courier cr)
+        {
+            rowS ??= new GUIStyle(small) { fontSize = 14, wordWrap = false, clipping = TextClipping.Clip, normal = { textColor = Color.white } };
+            rowTimeS ??= new GUIStyle(rowS) { alignment = TextAnchor.MiddleRight, fontStyle = FontStyle.Bold };
+            rowHeadS ??= new GUIStyle(rowS) { fontSize = 12, normal = { textColor = new Color(.8f, .82f, .85f) } };
+            float x = 14, y = 186, w = 420, rh = 34;   // under the nav street line (ends at y 178), clear of it on narrow screens
+            int n = Mathf.Min(cr.Orders.Count, Courier.MaxOrders);
+            float h = 26 + Mathf.Max(1, n) * rh + 6;
+            Box(new Rect(x, y, w, h), new Color(.11f, .12f, .14f, .82f));
+            GUI.Label(new Rect(x + 10, y + 4, w - 20, 20), n == 0 ? "SİPARİŞLER · yeni sipariş bekleniyor" : "SİPARİŞLER · Tab: sonraki hedef", rowHeadS);
+            for (int i = 0; i < n; i++)
+            {
+                var o = cr.Orders[i]; float ry = y + 26 + i * rh;
+                int sec = Mathf.CeilToInt(o.Left);
+                if (rowNo[i] != o.no || rowPicked[i] != o.picked || rowText[i] == null)
+                {
+                    rowNo[i] = o.no; rowPicked[i] = o.picked;
+                    rowText[i] = (o.picked ? "Teslim: " + o.dest.name : o.shop.name + " → " + o.dest.name) + " · " + o.pay + " TL";
+                    rowSec[i] = int.MinValue;
+                }
+                if (rowSec[i] != sec) { rowSec[i] = sec; rowTime[i] = o.Late ? "GEÇ " + Courier.Clock(-o.Left) : Courier.Clock(o.Left); }
+                var col = o.picked ? MatLib.Hex(0xff8a1f) : MatLib.Hex(0x37c26b);
+                if (o == cr.Focus) Box(new Rect(x + 6, ry, w - 12, rh - 4), new Color(1, 1, 1, .12f));
+                Box(new Rect(x + 10, ry + 5, 22, 22), col);
+                GUI.Label(new Rect(x + 10, ry + 5, 22, 22), o.no.ToString(), badgeS ??= new GUIStyle(rowS) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, normal = { textColor = Ink } });
+                GUI.Label(new Rect(x + 40, ry + 5, w - 136, 22), rowText[i], rowS);
+                var tc = o.Late || o.Left < 30 ? MatLib.Hex(0xff5a4a) : Color.white;
+                rowTimeS.normal.textColor = tc;
+                GUI.Label(new Rect(x + w - 94, ry + 5, 84, 22), rowTime[i], rowTimeS);
+            }
+            OrderListBottom = y + h;
+        }
+        GUIStyle badgeS;
 
         // ---------- subtitle box: sized to its text, laid out only when the text or the HUD width changes ----------
         readonly GUIContent toastC = new GUIContent(), measureC = new GUIContent();

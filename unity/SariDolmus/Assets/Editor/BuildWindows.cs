@@ -44,6 +44,10 @@ namespace SariDolmus.EditorTools
             var icon = MakeIcon();
 
             PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            // no Unity splash (allowed without Pro since Unity 6); the game's own opening plays instead (UI/Intro.cs)
+            PlayerSettings.SplashScreen.show = false;
+            PlayerSettings.SplashScreen.showUnityLogo = false;
+            string boot = MakeBootScene();
             PlayerSettings.bundleVersion = GameVersion.Current;   // Application.version == the menu / updater version
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
             PlayerSettings.defaultIsNativeResolution = true;
@@ -63,15 +67,34 @@ namespace SariDolmus.EditorTools
             if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
             var opts = new BuildPlayerOptions
             {
-                scenes = System.IO.File.Exists(MapScene.Path) ? new[] { "Assets/Scenes/SampleScene.unity", MapScene.Path } : new[] { "Assets/Scenes/SampleScene.unity" },
+                // the tiny Boot scene first: the opening shows at once and loads the chosen map behind it (Intro)
+                scenes = System.IO.File.Exists(MapScene.Path) ? new[] { boot, "Assets/Scenes/SampleScene.unity", MapScene.Path } : new[] { boot, "Assets/Scenes/SampleScene.unity" },
                 target = target,
                 locationPathName = Path.Combine(outDir, exeName),
                 options = BuildOptions.None,
             };
             var report = BuildPipeline.BuildPlayer(opts);
             var s = report.summary;
+            Debug.Log($"[SariDolmus] splash screen: show={PlayerSettings.SplashScreen.show} unity logo={PlayerSettings.SplashScreen.showUnityLogo} (expect False False)");
             Debug.Log($"[SariDolmus] BUILD {s.result}: {s.outputPath} size={s.totalSize / 1048576f:F0} MB time={s.totalTime} errors={s.totalErrors} warnings={s.totalWarnings}");
             if (Application.isBatchMode) EditorApplication.Exit(s.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
+        /// <summary>
+        /// An empty scene (no camera, no light) saved under Assets/Generated/Build every build: the player's first scene,
+        /// so the window shows the game's opening (Intro) at once instead of black while the big map scene loads.
+        /// </summary>
+        static string MakeBootScene()
+        {
+            string path = Gen + "/" + SariDolmus.Intro.BootScene + ".unity";
+            // (an additive new scene is refused next to the batch editor's untitled scene: make it alone, then reopen
+            // whatever was open in an interactive editor)
+            var setup = UnityEditor.SceneManagement.EditorSceneManager.GetSceneManagerSetup();
+            var sc = UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Single);
+            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(sc, path);
+            if (setup != null && setup.Length > 0 && System.Array.TrueForAll(setup, x => !string.IsNullOrEmpty(x.path)))
+                UnityEditor.SceneManagement.EditorSceneManager.RestoreSceneManagerSetup(setup);
+            return path;
         }
 
         static string Arg(string name)

@@ -55,7 +55,16 @@ namespace SariDolmus
         readonly List<Person> queue = new List<Person>();
         int seqN; float seqT, boardT, doorT; bool doorOpen;
 
-        Transform ring; Material ringMat; Transform arrow; Material arrowMat;
+        Transform ring; Material ringMat, ringMat2; Transform arrow; Material arrowMat;
+        /// <summary>The target stop has riders to drop AND people waiting to board (2026-12-07, Zeynel: "durakta ya yolcu
+        /// inmiyor ya da biniyor halbuki gerçek hatta inenler de olur binenler de"): the ring is orange and green,
+        /// the riders get off first, then the waiting ones board.</summary>
+        public bool Both;
+        /// <summary>Tests: at the current stop the alighting has finished and the boarding has started.</summary>
+        public bool BoardingAfterDrop;
+        /// <summary>Tests: stops where people got off and on, and the last such stop's counts.</summary>
+        public int BothStops, LastBothOff, LastBothOn;
+        int offHere;
         static readonly Color Green = MatLib.Hex(0x37c26b), Orange = MatLib.Hex(0xff8a1f);
 
         public void Build(BusController b)
@@ -79,12 +88,13 @@ namespace SariDolmus
             stopBatch.Flush(stopRoot, "Durak");
 
             ringMat = MatLib.Emissive(Green, Green, .8f);
+            ringMat2 = MatLib.Emissive(Green, Green, .8f);   // every other segment: green when people board after the drop
             var r = new GameObject("TargetRing");
             r.transform.SetParent(transform, false);
             for (int i = 0; i < 32; i++)
             {
                 float a = i / 32f * Mathf.PI * 2;
-                var seg = SimpleCar.Part(r, PrimitiveType.Cube, new Vector3(Mathf.Sin(a) * 4, 0, Mathf.Cos(a) * 4), new Vector3(.44f, .2f, .85f), ringMat);
+                var seg = SimpleCar.Part(r, PrimitiveType.Cube, new Vector3(Mathf.Sin(a) * 4, 0, Mathf.Cos(a) * 4), new Vector3(.44f, .2f, .85f), (i & 1) == 0 ? ringMat : ringMat2);
                 seg.transform.localRotation = Quaternion.Euler(0, a * Mathf.Rad2Deg, 0);
                 seg.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
@@ -97,8 +107,29 @@ namespace SariDolmus
             SimpleCar.Part(ar, PrimitiveType.Cube, new Vector3(0, 0, -.5f), new Vector3(.45f, .25f, 1.1f), arrowMat);
             arrow = ar.transform;
 
+            // kurye mode: no passengers at the stops (the shelters stay as street furniture); Courier sets the target
             NewPickup();   // sidewalk walkers moved to Pedestrians.cs (Faz 6)
+            if (Game.Courier)
+            {   // the first fare is drawn anyway (its Person.Create calls use the seeded Rng that later build steps share:
+                // walkers and parked cars stay as in dolmuş mode), then sent away
+                foreach (var g in waiting) if (g) Destroy(g.gameObject);
+                waiting.Clear(); Target = null; Hailing = false;
+                ring.localScale = new Vector3(.7f, 1, .7f); arrow.localScale = Vector3.one * .65f;
+                ring.gameObject.SetActive(false); arrow.gameObject.SetActive(false);
+            }
         }
+
+        /// <summary>Kurye mode (Courier): point the ring, the 3D arrow, the HUD arrow and the GPS at `s` (null = none);
+        /// green = collect at a shop, orange = deliver at a door.</summary>
+        public void SetTarget(Stop s, bool pickup)
+        {
+            Target = s; Pickup = pickup; Both = false;
+            ring.gameObject.SetActive(s != null);
+            if (s != null) SetTargetFx();
+        }
+
+        /// <summary>Kurye mode: money for a delivery (coins sound via Paid).</summary>
+        public void Earn(int amount) { Money += amount; if (amount > 0) Paid?.Invoke(); }
 
         /// <summary>
         /// Real map: the real bus stops from OpenStreetMap plus kerbside spots (Hash) on longer streets, on the right
@@ -174,6 +205,48 @@ namespace SariDolmus
             foreach (var st in Stops) if (NearLine(LinePts, new Vector2(st.px, st.pz), 22f)) lineStops.Add(st);
         }
 
+        /// <summary>
+        /// Boarding on the line (within 25 m of it): the riders' stop is one of the line stops 150–800 m further along
+        /// it in the direction the dolmuş is heading, on the kerb of that direction. Null off the line or when none.
+        /// </summary>
+        Stop LineAhead(Stop from)
+        {
+            if (LinePts.Count < 2 || lineStops.Count == 0) return null;
+            if (!LineProject(new Vector2(from.px, from.pz), out float a0, out var t0, out float d0) || d0 > 25f) return null;
+            float dir = Vector2.Dot(t0, new Vector2(bus.Fwd.x, bus.Fwd.z)) >= 0 ? 1f : -1f;
+            near.Clear();
+            foreach (var st in lineStops)
+            {
+                if (st == from || !LineProject(new Vector2(st.px, st.pz), out float a, out var t, out float d) || d > 25f) continue;
+                float ahead = (a - a0) * dir;
+                if (ahead < 150f || ahead > 800f) continue;
+                var right = RoadNet.Right(t * dir);                      // the kerb side of this direction
+                if (Vector2.Dot(right, new Vector2(st.fx, st.fz)) > 0) continue;   // (fx, fz) points from that kerb to the road
+                near.Add(st);
+            }
+            if (near.Count == 0) return null;
+            LineDests++;
+            return near[RInt(near.Count)];
+        }
+        /// <summary>Tests: riders' stops chosen ahead on the line.</summary>
+        public int LineDests;
+
+        /// <summary>Closest point of the line polyline: distance along it, unit tangent there, distance off it.</summary>
+        bool LineProject(Vector2 q, out float arc, out Vector2 tangent, out float dist)
+        {
+            arc = 0; tangent = Vector2.up; dist = float.MaxValue; float run = 0;
+            for (int i = 1; i < LinePts.Count; i++)
+            {
+                var a = LinePts[i - 1]; var d = LinePts[i] - a; float l2 = d.sqrMagnitude, l = Mathf.Sqrt(l2);
+                if (l2 < 1e-4f) continue;
+                float u = Mathf.Clamp01(Vector2.Dot(q - a, d) / l2);
+                float dd = (a + d * u - q).magnitude;
+                if (dd < dist) { dist = dd; arc = run + u * l; tangent = d / l; }
+                run += l;
+            }
+            return dist < float.MaxValue;
+        }
+
         static bool NearLine(List<Vector2> pts, Vector2 q, float r)
         {
             for (int i = 1; i < pts.Count; i++)
@@ -227,10 +300,17 @@ namespace SariDolmus
                 s = new Stop { sx = s.sx + tx, sz = s.sz + tz, px = s.px + tx, pz = s.pz + tz, fx = s.fx, fz = s.fz, name = s.name };
             }
             Remember(s);
-            Target = s; Pickup = true; waiting.Clear(); announced = false; hailCalled = false; greeted = false;
+            Target = s; Pickup = true; Both = false; waiting.Clear(); announced = false; hailCalled = false; greeted = false;
             waitT = 0; passedClose = false; calledAfter = false;
             int n = Mathf.Min(2 + RInt(5), Mathf.Max(1, Cap - Aboard));   // 2–6 people wait
             PickupsTotal++;
+            SpawnWaiting(s, n);
+            SetTargetFx();
+        }
+
+        /// <summary>`n` people waiting at stop s: a line along the kerb, half a step back.</summary>
+        void SpawnWaiting(Stop s, int n)
+        {
             for (int k = 0; k < n; k++)
             {
                 var g = Person.Create(transform);
@@ -240,7 +320,6 @@ namespace SariDolmus
                     Quaternion.Euler(0, Mathf.Atan2(s.fx, s.fz) * Mathf.Rad2Deg, 0));
                 waiting.Add(g);
             }
-            SetTargetFx();
         }
 
         /// <summary>
@@ -291,6 +370,8 @@ namespace SariDolmus
         Stop DestFrom(Stop from)
         {
             Stop s;
+            var ahead = Game.Osm ? LineAhead(from) : null;   // on the İTİMAT 4 line: a stop further along it
+            if (ahead != null) return ahead;
             if (Game.Osm) s = PickNear(new Vector2(from.px, from.pz), DropMin, DropMax, from);
             else do s = PickStop(); while (new Vector2(s.px - from.px, s.pz - from.pz).magnitude < 70);
             return s;
@@ -311,9 +392,28 @@ namespace SariDolmus
                 float d = new Vector2(r.dest.px - bus.X, r.dest.pz - bus.Z).sqrMagnitude;
                 if (d < bd) { bd = d; best = r; }
             }
-            dropping = best; Origin = Target; Fare = best.n;
+            // every group going to that stop gets off there (before 2026-12-07 only the nearest group did, and the van
+            // was sent to the same stop again for the next one)
+            dropping = best; Origin = Target; Fare = 0;
+            foreach (var r in Rides) if (r.dest == best.dest) Fare += r.n;
             Remember(best.dest);
-            Target = best.dest; Pickup = false; announced = false; SetTargetFx();
+            Target = best.dest; Pickup = false; announced = false; greeted = false;
+            // a real line: at a stop where riders get off, others are often waiting to get on (room permitting)
+            int room = Cap - (Aboard - Fare);
+            Both = room >= 2 && R() < BothChance;
+            waiting.Clear(); waitT = 0; hailCalled = false; passedClose = false; calledAfter = false; Hailing = false;
+            if (Both) { SpawnWaiting(Target, Mathf.Min(1 + RInt(4), room)); PickupsTotal++; }
+            SetTargetFx();
+        }
+
+        /// <summary>Share of drop stops where people are waiting too (they board after the riders got off).</summary>
+        public const float BothChance = .6f;
+
+        /// <summary>Tests: make the current drop stop one where people also wait (when it has none).</summary>
+        public void TestMakeBoth()
+        {
+            if (Pickup || Both || Target == null) return;
+            Both = true; SpawnWaiting(Target, Mathf.Max(1, Mathf.Min(3, Cap - (Aboard - Fare)))); PickupsTotal++; SetTargetFx();
         }
 
         public bool Hailing;
@@ -363,6 +463,8 @@ namespace SariDolmus
         {
             var c = Pickup ? Green : Orange;
             MatLib.SetColor(ringMat, c); MatLib.SetEmission(ringMat, c * .8f);
+            var c2 = Both ? Green : c;
+            MatLib.SetColor(ringMat2, c2); MatLib.SetEmission(ringMat2, c2 * .8f);
             MatLib.SetColor(arrowMat, c); MatLib.SetEmission(arrowMat, c * .5f);
             ring.position = new Vector3(Target.px, .15f, Target.pz);
         }
@@ -404,6 +506,7 @@ namespace SariDolmus
         public void Tick(float dt, bool running)
         {
             float now = Time.time;
+            if (Game.Courier) { TickCourier(dt, now); return; }
             if (running && Pickup && phase == Phase.None) waitT += dt;
             if (phase == Phase.None)
                 for (int i = 0; i < waiting.Count; i++)
@@ -434,7 +537,8 @@ namespace SariDolmus
             {
                 announced = true;
                 // real map: the stop is a real street ("80. Yıl Caddesi durağında inecek var!")
-                Hud.Toast(!string.IsNullOrEmpty(Target.name) ? "Yolcu: " + Target.name + " durağında inecek var!" : AlightCalls[Random.Range(0, AlightCalls.Length)]);
+                Hud.Toast((!string.IsNullOrEmpty(Target.name) ? "Yolcu: " + Target.name + " durağında inecek var!" : AlightCalls[Random.Range(0, AlightCalls.Length)])
+                          + (Both ? " Durakta binecekler de bekliyor." : ""));
                 Voice.Play("inecek", bus.transform.position + Vector3.up * 1.6f);
             }
 
@@ -452,6 +556,7 @@ namespace SariDolmus
                             var r = bus.RightV;
                             bool farSide = (Target.sx - bus.X) * r.x + (Target.sz - bus.Z) * r.z < 0;
                             StartSeq(Pickup, farSide);
+                            BoardingAfterDrop = false; offHere = 0;
                         }
                     }
                     else boardT = 0;
@@ -473,7 +578,41 @@ namespace SariDolmus
                 Quaternion.Euler(0, Mathf.Atan2(aimX - bus.X, aimZ - bus.Z) * Mathf.Rad2Deg, 0));
         }
 
-        public void SetArrowVisible(bool v) => arrow.gameObject.SetActive(v);
+        /// <summary>Riders got off: the smooth-ride tip, the goodbye, and the ride is done.</summary>
+        void FinishDrop()
+        {
+            int smooth = 0;
+            foreach (var r in Rides) if (dropping != null && r.dest == dropping.dest && roughTotal == r.roughAtBoard) smooth += r.n * SmoothTipPerRider;
+            var at = bus.transform.position + bus.RightV * 2f + Vector3.up * 1.6f;
+            if (smooth > 0)
+            {
+                Money += smooth; Paid?.Invoke();
+                Hud.Toast(Fare + " yolcu indi · \"Ellerine sağlık kaptan, rahat geldik!\" +" + smooth + " TL bahşiş");
+                Voice.Play("rahat", at);
+            }
+            else
+            {
+                Hud.Toast(Fare + " yolcu indi · \"Kolay gelsin kaptan!\"");
+                Voice.Play("kolay", at);
+            }
+            if (dropping != null) { var d = dropping.dest; Rides.RemoveAll(r => r.dest == d); }
+            dropping = null;
+        }
+
+        public void SetArrowVisible(bool v) => arrow.gameObject.SetActive(v && (!Game.Courier || Target != null));
+
+        /// <summary>Kurye mode: no door, no boarding; only the target ring and the arrow over the scooter move.</summary>
+        void TickCourier(float dt, float now)
+        {
+            bus.Locked = false;
+            if (Target == null) return;
+            ring.Rotate(0, dt * Mathf.Rad2Deg, 0);
+            var rp = ring.position; rp.y = .15f + Mathf.Sin(now * 3.3f) * .08f; ring.position = rp;
+            float aimX = Target.px, aimZ = Target.pz;
+            if (Route != null && Route.HasRoute) { aimX = Route.Ahead.x; aimZ = Route.Ahead.y; }
+            arrow.SetPositionAndRotation(new Vector3(bus.X, 2.9f + Mathf.Sin(now * 4) * .12f, bus.Z),
+                Quaternion.Euler(0, Mathf.Atan2(aimX - bus.X, aimZ - bus.Z) * Mathf.Rad2Deg, 0));
+        }
 
         void UpdSeq(float dt)
         {
@@ -544,7 +683,24 @@ namespace SariDolmus
                         leavers.Add((g, path, 0));
                         Aboard--;
                     }
-                    else if (seqN >= queue.Count && seqT > .9f * seqN + .8f) phase = Phase.Close;
+                    else if (seqN >= queue.Count && seqT > .9f * seqN + .8f)
+                    {
+                        if (Both && waiting.Count > 0)
+                        {   // riders off: now the waiting people get on through the open door
+                            offHere = queue.Count;
+                            FinishDrop();
+                            boarding = true; BoardingAfterDrop = true; Pickup = true;
+                            seqT = 0; seqN = 0; queue.Clear();
+                            for (int i = 0; i < waiting.Count && i < Cap - Aboard; i++)
+                            {
+                                var g = waiting[i]; g.atDoorQueue = false;
+                                g.waypoints = far ? Around().ToArray() : null;
+                                queue.Add(g);
+                            }
+                            if (!greeted) { greeted = true; var dd = DoorPt(1.5f); Voice.Play(Game.Osm && Voice.Has("selamadana") ? "selamadana" : "selam", new Vector3(dd.x, 1.6f, dd.y)); }
+                        }
+                        else phase = Phase.Close;
+                    }
                 }
                 return;
             }
@@ -564,6 +720,12 @@ namespace SariDolmus
                         float dist = dest != null ? new Vector2(dest.px - Target.px, dest.pz - Target.pz).magnitude : 0;
                         int earn = Mathf.RoundToInt(seqN * (20 + dist * .15f));
                         int tip = Mathf.RoundToInt(earn * TipRate);
+                        if (BoardingAfterDrop)
+                        {
+                            BothStops++; LastBothOff = offHere; LastBothOn = seqN;
+                            Debug.Log($"[SariDolmus] stop '{Target.name}': {offHere} off, then {seqN} on (aboard {Aboard})");
+                            BoardingAfterDrop = false; Both = false;
+                        }
                         if (seqN > 0)
                         {
                             Money += earn + tip;
@@ -576,21 +738,7 @@ namespace SariDolmus
                     }
                     else
                     {
-                        int smooth = dropping != null && roughTotal == dropping.roughAtBoard ? Fare * SmoothTipPerRider : 0;
-                        var at = bus.transform.position + bus.RightV * 2f + Vector3.up * 1.6f;
-                        if (smooth > 0)
-                        {
-                            Money += smooth; Paid?.Invoke();
-                            Hud.Toast(Fare + " yolcu indi · \"Ellerine sağlık kaptan, rahat geldik!\" +" + smooth + " TL bahşiş");
-                            Voice.Play("rahat", at);
-                        }
-                        else
-                        {
-                            Hud.Toast(Fare + " yolcu indi · \"Kolay gelsin kaptan!\"");
-                            Voice.Play("kolay", at);
-                        }
-                        if (dropping != null) Rides.Remove(dropping);
-                        dropping = null;
+                        FinishDrop();
                         ChooseNext();
                     }
                     phase = Phase.None;

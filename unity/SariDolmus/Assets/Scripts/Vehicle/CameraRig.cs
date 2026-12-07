@@ -46,8 +46,8 @@ namespace SariDolmus
             // (first try, 2026-12-07: the start street's kerb side). Score each of 24 directions by how much of the
             // camera distance stays free, preferring the asked-for three-quarter front view.
             float best = -1; introCentre = yawRad;
-            float k = 13.1f * zoom, ce = Mathf.Cos(el), se = Mathf.Sin(el);
-            var from = new Vector3(bus.X, 2.2f, bus.Z);
+            float k = 13.1f * zoom * bus.Spec.CamScale, ce = Mathf.Cos(el), se = Mathf.Sin(el);
+            var from = new Vector3(bus.X, AvoidFromY, bus.Z);
             for (int i = 0; i < 24; i++)
             {
                 float y = yawRad + i * Mathf.PI * 2 / 24, a = bus.H + y;
@@ -55,7 +55,7 @@ namespace SariDolmus
                 for (int j = -2; j <= 2; j++)   // the whole swing (±0.5 rad) must be clear
                 {
                     float aj = a + j * .25f;
-                    var want = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, 1.2f + k * se, bus.Z - Mathf.Cos(aj) * k * ce);
+                    var want = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, bus.Spec.CamLookY + k * se, bus.Z - Mathf.Cos(aj) * k * ce);
                     free += (AvoidObstacles(from, want) - from).magnitude / (want - from).magnitude / 5f;
                 }
                 // a tree trunk between the lens and the van's nose or tail (crowns are hidden, trunks would be too)
@@ -89,7 +89,7 @@ namespace SariDolmus
             if (dt <= 0) return;
             if (inputOn)
             {
-                if (Inp.CamModeDown) { mode = (mode + 1) % Modes; yaw = 0; el = .58f; }
+                if (Inp.CamModeDown) { mode = (mode + 1) % (bus.Spec.Bike ? Passenger : Modes); yaw = 0; el = .58f; }   // the scooter has no passenger seat view
                 if (Inp.ResetCamDown) { yaw = 0; el = .58f; zoom = 1; }
                 if (Inp.CamL) yaw -= 1.9f * dt;
                 if (Inp.CamR) yaw += 1.9f * dt;
@@ -145,31 +145,37 @@ namespace SariDolmus
                 eye += bus.transform.TransformVector(head);
                 // driver: real eye point, looking 10 deg down so the road fills the middle and the top of the wheel
                 // plus the instrument cluster sit at the bottom edge (a 0.3 m forward lean hid the gauges entirely)
-                float pitch = (mode == Interior ? 10f : 6f) + (el - .58f) * 57f;
-                var rot = bus.transform.rotation * Quaternion.Euler(pitch, yaw * Mathf.Rad2Deg, 0);
+                // scooter: the rider's helmet, looking 27° down over the bars, the speedometer and the gloves; the horizon tilts
+                // with about half of the lean (the eye point itself leans with the model)
+                bool bike = bus.Spec.Bike;
+                float pitch = (mode == Interior ? (bike ? 27f : 10f) : 6f) + (el - .58f) * 57f;
+                var rot = bus.transform.rotation * (bike ? Quaternion.AngleAxis(-bus.Lean * Mathf.Rad2Deg * .5f, Vector3.forward) : Quaternion.identity)
+                          * Quaternion.Euler(pitch, yaw * Mathf.Rad2Deg, 0);
                 rot *= ShakeRot(.6f);
                 pos = eye; look = eye + rot * Vector3.forward * 20; vel = Vector3.zero;
                 transform.SetPositionAndRotation(eye, rot);
                 Atmosphere.Current?.ClearCrowns(null, default);
                 cam.nearClipPlane = .03f;
-                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, mode == Interior ? 74f : 60f, dt * 3);
+                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, mode == Interior ? (bike ? 76f : 74f) : 60f, dt * 3);
                 return;
             }
 
             Vector3 want, lk;
             if (mode == Chase)
             {
-                float k = (13.1f + speed * .12f) * zoom, ce = Mathf.Cos(el), se = Mathf.Sin(el);
-                want = new Vector3(bus.X - ox * k * ce, 1.2f + k * se, bus.Z - oz * k * ce);
+                float k = (13.1f + speed * .12f) * zoom * bus.Spec.CamScale, ce = Mathf.Cos(el), se = Mathf.Sin(el);   // scooter: about half as far
+                float ly = bus.Spec.CamLookY;
+                want = new Vector3(bus.X - ox * k * ce, ly + k * se, bus.Z - oz * k * ce);
                 // look-ahead along the actual velocity (shows where the van is going while drifting)
                 var v = new Vector3(bus.Vx, 0, bus.Vz);
                 float f = 5 * Mathf.Max(0, Mathf.Cos(yaw));
-                lk = new Vector3(bus.X + fx * f, 1.2f, bus.Z + fz * f) + Vector3.ClampMagnitude(v * .35f, 6f);
-                want = AvoidObstacles(new Vector3(bus.X, 2.2f, bus.Z), want);
+                lk = new Vector3(bus.X + fx * f, ly, bus.Z + fz * f) + Vector3.ClampMagnitude(v * .35f, 6f);
+                want = AvoidObstacles(new Vector3(bus.X, AvoidFromY, bus.Z), want);
             }
             else
             {
-                want = new Vector3(bus.X - ox * 5 * zoom, 15 * zoom, bus.Z - oz * 5 * zoom);
+                float tk = bus.Spec.Bike ? .6f : 1f;
+                want = new Vector3(bus.X - ox * 5 * zoom * tk, 15 * zoom * tk, bus.Z - oz * 5 * zoom * tk);
                 lk = new Vector3(bus.X + ox * 3, 0, bus.Z + oz * 3);
             }
             cam.nearClipPlane = .1f;
@@ -190,6 +196,9 @@ namespace SariDolmus
             // leaves between the lens and the van: hide those crowns (Atmosphere keeps their shadows)
             Atmosphere.Current?.ClearCrowns(transform.position, new Vector3(bus.X, 2.0f, bus.Z));
         }
+
+        /// <summary>Height the chase camera's obstacle ray starts at (above the dolmuş roof / the scooter rider's head).</summary>
+        float AvoidFromY => bus.Spec.Bike ? 1.7f : 2.2f;
 
         /// <summary>Turns the camera left of its target so the bus sits right of centre (shop panel covers the left).</summary>
         public float FrameShiftDeg;

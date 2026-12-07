@@ -45,10 +45,12 @@ namespace SariDolmus
             public GameObject go; public BusModel model; public TextMesh tag;
             public Snap a = new Snap(), b = new Snap(); public int count; public float lastSeen;
             public VoicePlayback voice;
+            public float lastH, lean;   // scooter: lean from the turn rate (the message carries no attitude)
+            public Renderer[][] lamps; public int lit = -1;   // indicators (TurnSignals.BuildLamps), lit bits from "i"
         }
 
         // "pos": id, n(ame), x, z, h(eading), v(speed), p(aint) · "v" (voice): id, s(eq), d(ata, base64 μ-law)
-        [Serializable] class Pos { public string id; public string n; public float x, z, h, v; public int p; public int s; public string d; public int k; }   // k: vehicle (0 J10; old clients omit it)
+        [Serializable] class Pos { public string id; public string n; public float x, z, h, v; public int p; public int s; public string d; public int k; public int i; }   // k: vehicle (0 J10, 1 e-JEST, 2 kurye scooter since 0.8; old clients omit it, and draw unknown ids as a J10)
         [Serializable] class Inner { public string type; public string @event; public string status; public Pos payload; }
         [Serializable] class Env { public string topic; public string @event; public Inner payload; }
 
@@ -170,6 +172,11 @@ namespace SariDolmus
             if (!peers.TryGetValue(pos.id, out var peer)) { peer = Spawn(pos); peers[pos.id] = peer; RebuildHud(); }
             if (peer.name != pos.n) { peer.name = string.IsNullOrEmpty(pos.n) ? "Şoför" : pos.n; peer.tag.text = peer.name; RebuildHud(); }
             if (peer.paint != pos.p && pos.p >= 0 && pos.p < Shop.Looks[Shop.Paint].opts.Length) { peer.paint = pos.p; peer.model.SetPaint(pos.p == 0 ? peer.model.Spec.FactoryPaint : Shop.Looks[Shop.Paint].opts[pos.p].color); }
+            if (peer.lamps != null && peer.lit != pos.i)
+            {   // the other driver's indicators flash as they flash there (state sent 8×/s; one flash ≈ 0.36 s)
+                peer.lit = pos.i;
+                for (int side = 0; side < 2; side++) foreach (var r in peer.lamps[side]) if (r != null) r.enabled = (pos.i & (1 << side)) != 0;
+            }
             // keep the last two snapshots
             var s = peer.a; peer.a = peer.b; peer.b = s;
             s.t = Time.time; s.x = pos.x; s.z = pos.z; s.h = pos.h; s.v = pos.v;
@@ -271,6 +278,7 @@ namespace SariDolmus
               .Append(",\"h\":").Append(b.H.ToString("F3", inv)).Append(",\"v\":").Append(b.V.ToString("F2", inv))
               .Append(",\"p\":").Append(game.shop != null ? game.shop.Picked(Shop.Paint) : 0)
               .Append(",\"k\":").Append(b.Spec.Id)
+              .Append(",\"i\":").Append(game.signals != null ? game.signals.NetState : 0)   // indicators lit now (bit 0 left, 1 right); old clients ignore it
               .Append("}},\"ref\":\"").Append(++refN).Append("\",\"join_ref\":\"1\"}");
             return sb.ToString();
         }
@@ -324,14 +332,15 @@ namespace SariDolmus
             var p = new Peer { id = pos.id, name = string.IsNullOrEmpty(pos.n) ? "Şoför" : pos.n };
             p.go = new GameObject("Online_" + pos.id);
             p.go.transform.SetParent(transform, false);
-            var spec = VehicleSpec.ById(pos.k);   // the other driver's vehicle (J10 or e-JEST)
+            var spec = VehicleSpec.ById(pos.k);   // the other driver's vehicle (J10, e-JEST or the kurye scooter)
             p.model = BusModel.Create(p.go.transform, spec);
+            if (p.model.body != null) p.lamps = TurnSignals.BuildLamps(p.model.body, spec);
             var col = p.go.AddComponent<BoxCollider>();
             col.center = spec.ColCenter; col.size = spec.ColSize;
             var rb = p.go.AddComponent<Rigidbody>(); rb.isKinematic = true; rb.interpolation = RigidbodyInterpolation.None;
             var tagT = new GameObject("NameTag").transform;
             tagT.SetParent(p.go.transform, false);
-            tagT.localPosition = new Vector3(0, 3.7f, 0);
+            tagT.localPosition = new Vector3(0, spec.TagY, 0);
             p.tag = StreetFurniture.Label(tagT, p.name, Vector3.zero, .09f, MatLib.Hex(0xffd23a));
             p.tag.fontStyle = FontStyle.Bold;
             p.go.transform.position = new Vector3(pos.x, .02f, pos.z);
@@ -366,7 +375,15 @@ namespace SariDolmus
                 }
                 var t = p.go.transform;
                 t.SetPositionAndRotation(new Vector3(x, .02f, z), Quaternion.Euler(0, h * Mathf.Rad2Deg, 0));
-                float spin = v / BusModel.WheelRadius * Time.deltaTime * Mathf.Rad2Deg;
+                if (p.model.Spec.Bike && Time.deltaTime > 0)
+                {   // a remote scooter leans into its turns like ours (tan lean = v · yaw rate / g)
+                    float yaw = Mathf.DeltaAngle(p.lastH * Mathf.Rad2Deg, h * Mathf.Rad2Deg) * Mathf.Deg2Rad / Time.deltaTime;
+                    float target = Mathf.Clamp(Mathf.Atan(v * yaw / 9.81f) * Mathf.Clamp01(Mathf.Abs(v) / 2.5f), -.7f, .7f);
+                    p.lean = Mathf.Lerp(p.lean, target, 1f - Mathf.Exp(-Time.deltaTime * 5f));
+                    p.model.transform.localRotation = Quaternion.Euler(0, 0, -p.lean * Mathf.Rad2Deg);
+                }
+                p.lastH = h;
+                float spin = v / (p.model.Spec.Bike ? p.model.Spec.WheelR : BusModel.WheelRadius) * Time.deltaTime * Mathf.Rad2Deg;
                 foreach (var w in p.model.wheels) w.spin.Rotate(Vector3.right, spin, Space.Self);
                 if (cam != null) p.tag.transform.rotation = Quaternion.LookRotation(p.tag.transform.position - cam.position);   // face the camera
             }

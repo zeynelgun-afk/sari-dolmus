@@ -71,6 +71,9 @@ namespace SariDolmus
                 yield return AudioAB(game);
                 Quit(); yield break;
             }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSignalShots") >= 0) { game.StartGame(); yield return Wait(1f); yield return SignalShots(game); Quit(); yield break; }
+            yield return IntroShots();   // the game's opening (never at boot in tests): a few frames drawn over the start screen
+            if (Game.Courier) { yield return CourierRun(game); Quit(); yield break; }   // kurye mode (-sdMode Kurye): AutoShotCourier.cs
             yield return UiShots(game);   // start screen, pages, small window, the ignition key; ends driving (IMGUI only in players)
             if (!game.Started) game.StartGame();
             if (Game.Osm) { yield return OsmShots(game); yield return OverShot(game); Quit(); yield break; }
@@ -656,6 +659,7 @@ namespace SariDolmus
             atm.SetTime(Atmosphere.TimeOfDay.Day, true);
             yield return MeasureGc("osm gc at rest");
             yield return RideLoop(game);
+            yield return BothStopTest(game);
             Log("osm traffic at the end: " + game.traffic.OsmStats());
             Log($"osm bubble: car moves={game.traffic.BubbleMoves} walker moves={game.pedestrians.BubbleMoves}");
             var lz = LazyCells.Instance;
@@ -770,6 +774,39 @@ namespace SariDolmus
                 Log($"ride {k}: {(wasPickup ? "picked up" : "dropped")} → aboard={m.Aboard} groups={m.Rides.Count} next={(m.Pickup ? "pickup" : "drop")} {new Vector2(m.Target.px - bus.X, m.Target.pz - bus.Z).magnitude:F0} m away");
             }
             Log($"ride loop: pickups={pickups} drops={drops} max aboard={maxAboard} different stops={seen.Count} (expect max aboard > 4, both kinds)");
+        }
+
+        /// <summary>
+        /// A stop where riders get off AND waiting people get on (2026-12-07): serve stops until the target is a drop,
+        /// make sure people wait there too, park the van and watch: first the riders leave, then the others board.
+        /// </summary>
+        IEnumerator BothStopTest(Game game)
+        {
+            var m = game.mission; var bus = game.bus; var rig = game.rig;
+            for (int k = 0; k < 8 && (m.Pickup || m.Aboard == 0); k++)
+            {
+                var s0 = m.Target; bus.Teleport(s0.px, s0.pz, Mathf.Atan2(s0.fz, -s0.fx));
+                float tt = Time.realtimeSinceStartup;
+                while (m.Target == s0 && Time.realtimeSinceStartup - tt < 30f) yield return null;
+            }
+            bool natural = m.Both;
+            if (!m.Both) m.TestMakeBoth();
+            var st = m.Target; int before = m.BothStops, aboard0 = m.Aboard;
+            Log($"both stop: target '{st.name}' drop={!m.Pickup} both={m.Both} (natural={natural}) aboard={aboard0} line dests so far={m.LineDests}");
+            // approaching it: the HUD shows both tasks
+            var dir = new Vector2(st.fz, -st.fx);
+            bus.Teleport(st.px - dir.x * 25, st.pz - dir.y * 25, Mathf.Atan2(dir.x, dir.y));
+            rig.mode = CameraRig.Chase; rig.SetOrbit(0, .45f, 1f); yield return Wait(1.2f);
+            yield return ScreenWithHud("00m_hud_stop_off_and_on");
+            bus.Teleport(st.px, st.pz, Mathf.Atan2(dir.x, dir.y));
+            rig.SetOrbit(-1.1f, .3f, 1.05f);   // door (kerb) side
+            float t0 = Time.realtimeSinceStartup;
+            while (!m.BoardingAfterDrop && Time.realtimeSinceStartup - t0 < 30f) yield return null;
+            yield return Wait(.9f);   // the first boarder walks to the door, the riders walk away
+            yield return Shot(game, "osm_41_stop_off_and_on");
+            while (m.BothStops == before && Time.realtimeSinceStartup - t0 < 40f) yield return null;
+            Log($"both stop: '{st.name}' off={m.LastBothOff} then on={m.LastBothOn} (expect ≥1 ≥1) aboard {aboard0} → {m.Aboard}, next target {(m.Pickup ? "pickup" : "drop")} '{m.Target?.name}' " +
+                $"{(m.BothStops > before && m.LastBothOff >= 1 && m.LastBothOn >= 1 ? "PASS" : "FAIL")}");
         }
 
         void SaveRT(RenderTexture rt, string name)
