@@ -552,6 +552,8 @@ namespace SariDolmus
                 $"junction/bend fills={oc.JointFills} outer-bend arcs={oc.ReflexJoints} short-link spikes filled={oc.SpikesFilled} zebras moved={oc.ZebrasMoved} left out={oc.ZebrasDropped}");
             Log($"osm map: nodes={net.Nodes.Count} edges={net.Edges.Count} buildings={oc.BuildingPolys.Count} windows={oc.Windows} balconies={oc.BalconyCount} " +
                 $"trees={oc.Trees} lamps={oc.Lamps} zebras={oc.Zebras.Count} stops={game.mission.Stops.Count} signs={CityBuilder.ShopSigns.Count}");
+            Log($"osm region: polygon={oc.Map.IsPolygon} bounds x {oc.Map.Min.x:F0}..{oc.Map.Max.x:F0} z {oc.Map.Min.y:F0}..{oc.Map.Max.y:F0} edge walls={oc.EdgeWallCount} boundary nodes={CountBoundary(net)} " +
+                $"real stops={game.mission.RealStops} of {oc.Map.stops.Length} line length={game.mission.LineLength:F0} m line points={game.mission.LinePts.Count}");
             Log($"osm bus start ({bus.X:F1}, {bus.Z:F1}) H={bus.H:F2}; target stop '{game.mission.Target.name}' at ({game.mission.Target.px:F0}, {game.mission.Target.pz:F0}); İTİMAT 4 line stops={game.mission.LineStops} of {game.mission.Stops.Count}");
             yield return Wait(1f);
             rig.mode = CameraRig.Chase; rig.SetOrbit(0, .45f, 1f); yield return Wait(1.2f);
@@ -640,6 +642,7 @@ namespace SariDolmus
                 rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 2.2f); yield return Wait(1f);
                 yield return Shot(game, "osm_19_turning_circle");
             }
+            if (Game.OsmBig) yield return PlaceShots(game);
             // the first stop
             var st = game.mission.Target;
             var dir = new Vector2(st.fz, -st.fx);
@@ -654,6 +657,9 @@ namespace SariDolmus
             yield return MeasureGc("osm gc at rest");
             yield return RideLoop(game);
             Log("osm traffic at the end: " + game.traffic.OsmStats());
+            Log($"osm bubble: car moves={game.traffic.BubbleMoves} walker moves={game.pedestrians.BubbleMoves}");
+            var lz = LazyCells.Instance;
+            if (lz != null) Log($"osm lazy cells: live {lz.LiveCells} of {lz.CellCount} cells, {lz.LiveMeshes} meshes, built {lz.BuiltTotal} dropped {lz.DroppedTotal} so far, last frame {lz.LastMs:F2} ms, radius {LazyCells.Radius:F0} m");
             Log($"osm pedestrians: people={Person.All.Count} street crossings so far={game.pedestrians.OsmCrossings}; red-light fines={Traffic.RedLightFines}");
             int inside = 0;
             foreach (var p in Person.All)
@@ -684,6 +690,7 @@ namespace SariDolmus
             }
             Log($"osm memory: total used {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / 1048576f:F0} MB, " +
                 $"graphics driver {UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() / 1048576f:F0} MB");
+            LogMeshBytes();
         }
 
         /// <summary>
@@ -958,6 +965,54 @@ namespace SariDolmus
             }
         }
 
+        /// <summary>
+        /// Whole-neighbourhood map: street views (chase camera, behind the van) in the parts the 1 km map did not
+        /// have, a roundabout and the three places where a bridge / tunnel was cut out (tools/osm_convert.py
+        /// --cut-grade) from above. Traffic and walkers follow the van there (bubble).
+        /// </summary>
+        IEnumerator PlaceShots(Game game)
+        {
+            var bus = game.bus; var rig = game.rig; var net = RoadNet.Current;
+            var places = new (string name, Vector2 p, bool top)[]
+            {
+                ("osm_50_north_kurttepe", new Vector2(-300, 1230), false),
+                ("osm_51_northwest", new Vector2(-640, 1000), false),
+                ("osm_52_east_alparslan", new Vector2(420, -300), false),
+                ("osm_53_south", new Vector2(250, -1180), false),
+                ("osm_54_west", new Vector2(-600, 400), false),
+                ("osm_55_northeast", new Vector2(200, 600), false),
+                ("osm_56_roundabout_turgutozal", new Vector2(-905, 915), true),
+                ("osm_57_roundabout_kasimener", new Vector2(12, -1022), true),
+                ("osm_62_roundabout_80yil", new Vector2(-28, -592), true),
+                ("osm_58_cut_turkmenbasi_tunnel", new Vector2(-700, -755), true),
+                ("osm_59_cut_alparslan_bridge", new Vector2(690, -840), true),
+                ("osm_60_cut_mavi_bulvar", new Vector2(905, -1140), true),
+                ("osm_61_old_motorway", new Vector2(300, -1110), true),
+            };
+            foreach (var (name, p, top) in places)
+            {
+                var e = net.Nearest(p, out var s, out var lat);
+                if (e == null) continue;
+                var q = RoadNet.PointAt(e, s, out var t);
+                bool fwd = e.oneway || lat >= 0;
+                var head = fwd ? t : -t;
+                var lane = q + RoadNet.Right(head) * e.DriveLane;
+                bus.Teleport(lane.x - head.x * 10, lane.y - head.y * 10, Mathf.Atan2(head.x, head.y));
+                game.traffic.ScatterAround(lane); game.pedestrians.ScatterAround(lane);   // the bubble follows a drive, not a jump
+                if (top) { rig.mode = CameraRig.Top; rig.SetOrbit(0, .58f, 3.2f); }
+                else { rig.mode = CameraRig.Chase; rig.SetOrbit(0, .42f, 1.1f); }
+                yield return Wait(2.5f);
+                int cars = 0, people = 0;
+                foreach (var c in Traffic.Cars) if ((new Vector2(c.x, c.z) - lane).sqrMagnitude < 200f * 200f) cars++;
+                foreach (var pp in Person.All) if (pp != null && (new Vector2(pp.transform.position.x, pp.transform.position.z) - lane).sqrMagnitude < 200f * 200f) people++;
+                Log($"{name}: target ({p.x:F0}, {p.y:F0}) on '{e.name}' ({e.kind}) at ({lane.x:F0}, {lane.y:F0}); within 200 m: cars={cars} people={people}");
+                yield return Shot(game, name);
+            }
+            rig.mode = CameraRig.Chase; rig.SetOrbit(0, .45f, 1f);
+        }
+
+        static int CountBoundary(RoadNet net) { int n = 0; foreach (var x in net.Nodes) if (x.boundary) n++; return n; }
+
         // ---------- map sweep (-sdSweep <dir>) ----------
         /// <summary>
         /// Top-down orthographic tiles of the real map for checking road / kerb geometry by eye: 100 m tiles every
@@ -969,9 +1024,20 @@ namespace SariDolmus
         {
             Directory.CreateDirectory(outDir);
             var net = RoadNet.Current; var oc = game.osmCity;
-            const float Tile = 100f, Step = 85f; const int Px = 1600;
+            // -sdSweepTile <m>: tile size (default 100 m, 6 cm/px; 400 m gives an overview of the whole neighbourhood);
+            // -sdSweepBox x0,z0,x1,z1: only that area
+            float Tile = float.TryParse(Arg("-sdSweepTile"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var tl) ? tl : 100f;
+            float Step = Tile * .85f; const int Px = 1600;
             float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
             foreach (var n in net.Nodes) { x0 = Mathf.Min(x0, n.p.x); x1 = Mathf.Max(x1, n.p.x); z0 = Mathf.Min(z0, n.p.y); z1 = Mathf.Max(z1, n.p.y); }
+            var box = Arg("-sdSweepBox")?.Split(',');
+            if (box != null && box.Length == 4)
+            {
+                float F(string v) => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture);
+                x0 = Mathf.Max(x0, F(box[0])); z0 = Mathf.Max(z0, F(box[1])); x1 = Mathf.Min(x1, F(box[2])); z1 = Mathf.Min(z1, F(box[3]));
+            }
+            FarCull.Enabled = false;   // it culls by the main camera, far from most tiles
+            if (LazyCells.Instance != null) { LazyCells.Enabled = false; LazyCells.Instance.BuildAll(); }
             // road samples every 5 m with their names: which tiles have roads, and the index's street list
             var samples = new System.Collections.Generic.List<(Vector2 p, string name)>();
             foreach (var e in net.Edges)

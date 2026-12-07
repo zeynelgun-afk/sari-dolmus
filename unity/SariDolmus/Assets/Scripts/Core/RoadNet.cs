@@ -18,13 +18,70 @@ namespace SariDolmus
         public MapPoly[] buildings, areas;
         public float[] trees, lamps;
         public MapPoint[] stops, shops;
+        /// <summary>
+        /// Polygon maps (tools/osm_convert.py --boundary, e.g. the whole neighbourhood): the boundary ring (x,z flat)
+        /// and how far content reaches beyond it (buildings: buffer, roads: buffer + 60 m). Empty = the old square
+        /// maps (|x|, |z| ≤ half).
+        /// </summary>
+        public float buffer;
+        public float[] boundary;
+        /// <summary>Optional x,z: the bus starts on the start road nearest to this point (default: the origin).</summary>
+        public float[] start;
+        public Vector2 StartNear => start != null && start.Length >= 2 ? new Vector2(start[0], start[1]) : Vector2.zero;
 
         public static MapData Load(string name)
         {
             var ta = Resources.Load<TextAsset>("Map/" + name);
             var m = ta != null ? JsonUtility.FromJson<MapData>(ta.text) : null;
+            m?.Prepare();
             m?.ConnectDeadEnds(40f);
             return m;
+        }
+
+        // ---------- the playable region: a square (old maps) or the boundary polygon + buffer ----------
+        [System.NonSerialized] public Vector2[] Ring;
+        [System.NonSerialized] public Vector2 Min, Max;   // region bounds (polygon + buffer, or the square)
+        public bool IsPolygon => Ring != null && Ring.Length >= 3;
+        public Vector2 Centre => (Min + Max) / 2;
+        /// <summary>Half of the larger side of the region's bounds (big map, ground, probe).</summary>
+        public float Extent => Mathf.Max(Max.x - Min.x, Max.y - Min.y) / 2;
+
+        public void Prepare()
+        {
+            if (boundary != null && boundary.Length >= 6)
+            {
+                Ring = Poly(boundary);
+                Min = Ring[0]; Max = Ring[0];
+                foreach (var q in Ring) { Min = Vector2.Min(Min, q); Max = Vector2.Max(Max, q); }
+                Min -= Vector2.one * buffer; Max += Vector2.one * buffer;
+            }
+            else { Ring = null; Min = -Vector2.one * half; Max = Vector2.one * half; }
+        }
+
+        /// <summary>Distance from p to the boundary ring, negative inside (polygon maps only).</summary>
+        public float RingDist(Vector2 p)
+        {
+            float best = float.MaxValue;
+            for (int i = 0, j = Ring.Length - 1; i < Ring.Length; j = i++)
+            {
+                var a = Ring[j]; var d = Ring[i] - a; float l2 = d.sqrMagnitude;
+                var q = l2 < 1e-6f ? a : a + d * Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
+                best = Mathf.Min(best, (p - q).sqrMagnitude);
+            }
+            best = Mathf.Sqrt(best);
+            return RoadNet.Inside(Ring, p) ? -best : best;
+        }
+
+        /// <summary>
+        /// Inside the playable region grown by `margin` metres (negative: shrunk). Square maps: |x|, |z| ≤ half +
+        /// margin. Polygon maps: within buffer + margin of the boundary polygon (or inside it).
+        /// </summary>
+        public bool InPlay(Vector2 p, float margin)
+        {
+            if (!IsPolygon) return Mathf.Abs(p.x) <= half + margin && Mathf.Abs(p.y) <= half + margin;
+            float reach = buffer + margin;
+            if (p.x < Min.x - margin - 1 || p.x > Max.x + margin + 1 || p.y < Min.y - margin - 1 || p.y > Max.y + margin + 1) return false;
+            return RingDist(p) <= reach;
         }
 
         /// <summary>Tests: dead ends joined to a nearby road.</summary>
@@ -64,7 +121,7 @@ namespace SariDolmus
                 {
                     if (uses[k] != 2) continue;                                   // shared or already a junction
                     var e = new Vector2(nodes[k].x, nodes[k].z);
-                    if (Mathf.Abs(e.x) > half - 5 || Mathf.Abs(e.y) > half - 5) continue;   // the map's edge
+                    if (!InPlay(e, -5)) continue;   // the map's edge
                     int bestRoad = -1, bestSeg = -1; float bestD = maxGap; Vector2 bestQ = default; float bestT = 0;
                     for (int rj = 0; rj < roadList.Count; rj++)
                     {
@@ -108,6 +165,78 @@ namespace SariDolmus
     }
 
     /// <summary>
+    /// Polygons (building footprints) bucketed on a 32 m grid by their bounds: "is p inside / near a building"
+    /// asks only the few footprints around p (the whole-neighbourhood map has 1200 of them; every tree, lamp,
+    /// parking strip and sidewalk sample used to test them all).
+    /// </summary>
+    public class PolyGrid
+    {
+        const float Cell = 32f;
+        public readonly List<Vector2[]> Polys = new List<Vector2[]>();
+        public readonly List<Rect> Bounds = new List<Rect>();
+        readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+        static long Key(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+
+        public void Add(Vector2[] poly)
+        {
+            Vector2 mn = poly[0], mx = poly[0];
+            foreach (var q in poly) { mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q); }
+            int id = Polys.Count; Polys.Add(poly); Bounds.Add(Rect.MinMaxRect(mn.x, mn.y, mx.x, mx.y));
+            for (int cx = Mathf.FloorToInt(mn.x / Cell); cx <= Mathf.FloorToInt(mx.x / Cell); cx++)
+                for (int cz = Mathf.FloorToInt(mn.y / Cell); cz <= Mathf.FloorToInt(mx.y / Cell); cz++)
+                {
+                    if (!cells.TryGetValue(Key(cx, cz), out var l)) cells[Key(cx, cz)] = l = new List<int>();
+                    l.Add(id);
+                }
+        }
+
+        readonly List<int> hits = new List<int>();
+        int stamp; int[] seen = new int[0];
+        /// <summary>Indices of polygons whose bounds come within pad of p (each once).</summary>
+        public List<int> Near(Vector2 p, float pad)
+        {
+            hits.Clear();
+            if (seen.Length < Polys.Count) seen = new int[Polys.Count * 2];
+            stamp++;
+            for (int cx = Mathf.FloorToInt((p.x - pad) / Cell); cx <= Mathf.FloorToInt((p.x + pad) / Cell); cx++)
+                for (int cz = Mathf.FloorToInt((p.y - pad) / Cell); cz <= Mathf.FloorToInt((p.y + pad) / Cell); cz++)
+                    if (cells.TryGetValue(Key(cx, cz), out var l))
+                        foreach (int i in l)
+                        {
+                            if (seen[i] == stamp) continue;
+                            seen[i] = stamp;
+                            var b = Bounds[i];
+                            if (p.x < b.xMin - pad || p.x > b.xMax + pad || p.y < b.yMin - pad || p.y > b.yMax + pad) continue;
+                            hits.Add(i);
+                        }
+            return hits;
+        }
+
+        public bool Inside(Vector2 p)
+        {
+            foreach (int i in Near(p, 0)) if (RoadNet.Inside(Polys[i], p)) return true;
+            return false;
+        }
+
+        /// <summary>Inside a polygon or within pad of one of its edges.</summary>
+        public bool InsidePad(Vector2 p, float pad)
+        {
+            foreach (int i in Near(p, pad))
+            {
+                var poly = Polys[i];
+                if (RoadNet.Inside(poly, p)) return true;
+                for (int k = 0, j = poly.Length - 1; k < poly.Length; j = k++)
+                {
+                    var a = poly[j]; var d = poly[k] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-6f) continue;
+                    var q = a + d * Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
+                    if ((p - q).sqrMagnitude < pad * pad) return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Road graph of a real (OpenStreetMap) map: junction/end nodes and edges with polylines (docs/HARITA_OSM.md).
     /// Edges carry width and lane counts (forward = a→b). Driving is on the right: a lane's centre is offset to
     /// the right of its travel direction. Junction radius = how far edge geometry is trimmed back from a node so
@@ -147,12 +276,13 @@ namespace SariDolmus
         public readonly List<Node> Nodes = new List<Node>();
         public readonly List<Edge> Edges = new List<Edge>();
         public float Half;
+        public MapData Map;
 
         public static RoadNet Current;
 
         public static RoadNet Build(MapData m)
         {
-            var net = new RoadNet { Half = m.half };
+            var net = new RoadNet { Half = m.half, Map = m };
             var uses = new int[m.nodes.Length];
             foreach (var r in m.roads)
                 for (int i = 0; i < r.nodes.Length; i++) uses[r.nodes[i]] += (i == 0 || i == r.nodes.Length - 1) ? 2 : 1;
@@ -162,7 +292,7 @@ namespace SariDolmus
                 if (nodeOf.TryGetValue(k, out var id)) return id;
                 var mn = m.nodes[k];
                 var n = new Node { id = net.Nodes.Count, p = new Vector2(mn.x, mn.z), signal = mn.sig, crossing = mn.cross };
-                n.boundary = Mathf.Abs(mn.x) > m.half + 20 || Mathf.Abs(mn.z) > m.half + 20;
+                n.boundary = !m.InPlay(n.p, 20);
                 net.Nodes.Add(n); nodeOf[k] = n.id; return n.id;
             }
             foreach (var r in m.roads)
@@ -195,6 +325,7 @@ namespace SariDolmus
                     start = i;
                 }
             }
+            net.BuildGrid();
             if (m.buildings != null) net.FitToBuildings(m.buildings);   // before the junction radii (they use the widths)
             foreach (var n in net.Nodes)
             {
@@ -231,16 +362,15 @@ namespace SariDolmus
         /// </summary>
         void FitToBuildings(MapPoly[] buildings)
         {
-            var polys = new List<(Vector2[] p, Vector2 mn, Vector2 mx)>();
+            var grid = new PolyGrid();
             foreach (var b in buildings)
             {
                 if (b.pts == null || b.pts.Length < 6) continue;
-                var p = MapData.Poly(b.pts); Bounds(p, out var mn, out var mx); polys.Add((p, mn, mx));
+                grid.Add(MapData.Poly(b.pts));
             }
             foreach (var e in Edges)
             {
                 if (e.parking <= 0) continue;
-                Bounds(e, e.width, out var emn, out var emx);
                 float inner = LanesHalf(e) + .4f, outer = e.width / 2 - .2f;
                 bool hit = false;
                 for (float s = 0; s <= e.len && !hit; s += 2f)
@@ -248,11 +378,7 @@ namespace SariDolmus
                     var c = PointAt(e, s, out var t); var r = Right(t);
                     for (int side = -1; side <= 1 && !hit; side += 2)
                         for (float off = inner; off <= outer + .01f && !hit; off += .9f)
-                        {
-                            var q = c + r * side * off;
-                            foreach (var (p, mn, mx) in polys)
-                                if (q.x >= mn.x && q.x <= mx.x && q.y >= mn.y && q.y <= mx.y && mx.x >= emn.x && mn.x <= emx.x && Inside(p, q)) { hit = true; break; }
-                        }
+                            if (grid.Inside(c + r * side * off)) hit = true;
                 }
                 if (hit) { e.parking = 0; e.width -= 2 * ParkW; ParkingDropped++; }
             }
@@ -297,23 +423,73 @@ namespace SariDolmus
         /// <summary>Right-hand normal of a travel direction (x east, z north): (t.y, -t.x).</summary>
         public static Vector2 Right(Vector2 t) => new Vector2(t.y, -t.x);
 
+        // ---------- segment grid (the whole-neighbourhood map has ~2000 edges; Nearest ran over all of them) ----------
+        const float GridCell = 40f;
+        readonly Dictionary<long, List<int>> segGrid = new Dictionary<long, List<int>>();   // cell → edge * 4096 + segment
+        static long Key(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+
+        void BuildGrid()
+        {
+            segGrid.Clear();
+            foreach (var e in Edges)
+                for (int k = 1; k < e.pts.Length; k++)
+                {
+                    Vector2 a = e.pts[k - 1], b = e.pts[k];
+                    int x0 = Mathf.FloorToInt(Mathf.Min(a.x, b.x) / GridCell), x1 = Mathf.FloorToInt(Mathf.Max(a.x, b.x) / GridCell);
+                    int z0 = Mathf.FloorToInt(Mathf.Min(a.y, b.y) / GridCell), z1 = Mathf.FloorToInt(Mathf.Max(a.y, b.y) / GridCell);
+                    for (int cx = x0; cx <= x1; cx++)
+                        for (int cz = z0; cz <= z1; cz++)
+                        {
+                            if (!segGrid.TryGetValue(Key(cx, cz), out var l)) segGrid[Key(cx, cz)] = l = new List<int>();
+                            l.Add(e.id * 4096 + k);
+                        }
+                }
+        }
+
         /// <summary>Nearest edge to p: distance along it, signed lateral offset (+ right of a→b), absolute distance.</summary>
         public Edge Nearest(Vector2 p, out float s, out float lateral)
         {
             Edge best = null; float bd = float.MaxValue; s = 0; lateral = 0;
-            foreach (var e in Edges)
-                for (int k = 1; k < e.pts.Length; k++)
-                {
-                    var a = e.pts[k - 1]; var d = e.pts[k] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-6f) continue;
-                    float t = Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
-                    var q = a + d * t; float dist = (p - q).sqrMagnitude;
-                    if (dist < bd)
+            int pcx = Mathf.FloorToInt(p.x / GridCell), pcz = Mathf.FloorToInt(p.y / GridCell);
+            // rings of grid cells; stop once the ring is farther than the best hit (or the whole grid was searched)
+            for (int ring = 0; ring < 200; ring++)
+            {
+                if (best != null && (ring - 1) * GridCell > Mathf.Sqrt(bd)) break;
+                bool any = false;
+                for (int cx = pcx - ring; cx <= pcx + ring; cx++)
+                    for (int cz = pcz - ring; cz <= pcz + ring; cz++)
                     {
-                        bd = dist; best = e; s = e.cum[k - 1] + Mathf.Sqrt(l2) * t;
-                        lateral = Vector2.Dot(p - q, Right(d.normalized));
+                        if (Mathf.Max(Mathf.Abs(cx - pcx), Mathf.Abs(cz - pcz)) != ring) continue;
+                        if (!segGrid.TryGetValue(Key(cx, cz), out var l)) continue;
+                        any = true;
+                        foreach (int code in l)
+                        {
+                            var e = Edges[code / 4096]; int k = code % 4096;
+                            var a = e.pts[k - 1]; var d = e.pts[k] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-6f) continue;
+                            float t = Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
+                            var q = a + d * t; float dist = (p - q).sqrMagnitude;
+                            if (dist < bd || (dist == bd && best != null && e.id < best.id))
+                            {
+                                bd = dist; best = e; s = e.cum[k - 1] + Mathf.Sqrt(l2) * t;
+                                lateral = Vector2.Dot(p - q, Right(d.normalized));
+                            }
+                        }
                     }
-                }
+                if (!any && best == null && ring * GridCell > 4000) break;
+            }
             return best;
+        }
+
+        /// <summary>Edges with a segment within r of p (grid query; may repeat an edge).</summary>
+        public void EdgesNear(Vector2 p, float r, List<int> into)
+        {
+            into.Clear();
+            int x0 = Mathf.FloorToInt((p.x - r) / GridCell), x1 = Mathf.FloorToInt((p.x + r) / GridCell);
+            int z0 = Mathf.FloorToInt((p.y - r) / GridCell), z1 = Mathf.FloorToInt((p.y + r) / GridCell);
+            for (int cx = x0; cx <= x1; cx++)
+                for (int cz = z0; cz <= z1; cz++)
+                    if (segGrid.TryGetValue(Key(cx, cz), out var l))
+                        foreach (int code in l) { int ei = code / 4096; if (into.Count == 0 || into[into.Count - 1] != ei) into.Add(ei); }
         }
 
         // ---------- navigation (Hud / MapRoute) ----------
@@ -346,21 +522,7 @@ namespace SariDolmus
             // leave the current street towards b (a→b, always allowed) or towards a (only two-way)
             navDist[e0.b] = e0.len - s0 + (alongAB ? 0 : UTurnCost);
             if (!e0.oneway) navDist[e0.a] = Mathf.Min(navDist[e0.a], s0 + (alongAB ? UTurnCost : 0));
-            for (int it = 0; it < n; it++)
-            {
-                int u = -1; float du = float.MaxValue;
-                for (int i = 0; i < n; i++) if (!navDone[i] && navDist[i] < du) { du = navDist[i]; u = i; }
-                if (u < 0) break;
-                navDone[u] = true;
-                foreach (int ei in Nodes[u].edges)
-                {
-                    var e = Edges[ei];
-                    if (e.oneway && e.a != u) continue;
-                    int v = e.Other(u);
-                    float dv = du + e.len;
-                    if (dv < navDist[v]) { navDist[v] = dv; navEdge[v] = ei; }
-                }
-            }
+            Dijkstra(null);
             // reach the stop's street from a (driving a→b) or from b (two-way only)
             float viaA = navDist[e1.a] < float.MaxValue ? navDist[e1.a] + s1 : float.MaxValue;
             float viaB = !e1.oneway && navDist[e1.b] < float.MaxValue ? navDist[e1.b] + e1.len - s1 : float.MaxValue;
@@ -383,6 +545,89 @@ namespace SariDolmus
             AppendAlong(e1, end == e1.a ? 0 : e1.len, s1, pts);
             length = best;
             return true;
+        }
+
+        // binary heap of (distance, node) for Dijkstra (~2000 nodes on the whole-neighbourhood map: the linear
+        // minimum search cost ~4 M steps per route, twice a second)
+        readonly List<(float d, int n)> heap = new List<(float, int)>();
+        void HeapPush(float d, int n)
+        {
+            heap.Add((d, n)); int i = heap.Count - 1;
+            while (i > 0) { int p = (i - 1) / 2; if (heap[p].d <= heap[i].d) break; (heap[p], heap[i]) = (heap[i], heap[p]); i = p; }
+        }
+        (float d, int n) HeapPop()
+        {
+            var top = heap[0]; int last = heap.Count - 1; heap[0] = heap[last]; heap.RemoveAt(last);
+            int i = 0;
+            while (true)
+            {
+                int l = 2 * i + 1, r = l + 1, m = i;
+                if (l < heap.Count && heap[l].d < heap[m].d) m = l;
+                if (r < heap.Count && heap[r].d < heap[m].d) m = r;
+                if (m == i) break;
+                (heap[m], heap[i]) = (heap[i], heap[m]); i = m;
+            }
+            return top;
+        }
+
+        /// <summary>Dijkstra from the seeded navDist; edge cost = length × weight(edge) (null: 1).</summary>
+        void Dijkstra(System.Func<Edge, float> weight, bool oneway = true)
+        {
+            heap.Clear();
+            for (int i = 0; i < navDist.Length; i++) if (navDist[i] < float.MaxValue) HeapPush(navDist[i], i);
+            while (heap.Count > 0)
+            {
+                var (du, u) = HeapPop();
+                if (navDone[u] || du > navDist[u]) continue;
+                navDone[u] = true;
+                foreach (int ei in Nodes[u].edges)
+                {
+                    var e = Edges[ei];
+                    if (oneway && e.oneway && e.a != u) continue;
+                    int v = e.Other(u);
+                    float dv = du + e.len * (weight != null ? weight(e) : 1f);
+                    if (dv < navDist[v]) { navDist[v] = dv; navEdge[v] = ei; HeapPush(dv, v); }
+                }
+            }
+        }
+
+        /// <summary>
+        /// A dolmuş line through waypoints, preferring the main roads (side streets cost `sideCost` × their length).
+        /// Directions are ignored (one polyline for both ways; a divided road's two carriageways are a few metres
+        /// apart). Fills pts; false if a leg has no route.
+        /// </summary>
+        public bool LineRoute(IList<Vector2> waypoints, float sideCost, List<Vector2> pts)
+        {
+            pts.Clear();
+            int n = Nodes.Count;
+            if (navDist == null || navDist.Length != n) { navDist = new float[n]; navEdge = new int[n]; navDone = new bool[n]; }
+            int start = -1;
+            for (int w = 0; w + 1 < waypoints.Count; w++)
+            {
+                int from = start >= 0 ? start : NearestNode(waypoints[w]), to = NearestNode(waypoints[w + 1]);
+                for (int i = 0; i < n; i++) { navDist[i] = float.MaxValue; navEdge[i] = -1; navDone[i] = false; }
+                navDist[from] = 0;
+                Dijkstra(e => e.Major ? 1f : sideCost, false);
+                if (navDist[to] == float.MaxValue) return false;
+                var chain = navChain; chain.Clear();
+                for (int node = to; navEdge[node] >= 0; node = Edges[navEdge[node]].Other(node)) chain.Add(navEdge[node]);
+                int at = from;
+                for (int i = chain.Count - 1; i >= 0; i--)
+                {
+                    var e = Edges[chain[i]]; bool ab = e.a == at;
+                    AppendAlong(e, ab ? 0 : e.len, ab ? e.len : 0, pts);
+                    at = e.Other(at);
+                }
+                start = to;
+            }
+            return pts.Count >= 2;
+        }
+
+        int NearestNode(Vector2 p)
+        {
+            var e = Nearest(p, out float s, out _);
+            if (e == null) return 0;
+            return s < e.len / 2 ? e.a : e.b;
         }
 
         /// <summary>Polyline of edge e from distance sa to sb (either order), appended to pts without repeating the joint.</summary>

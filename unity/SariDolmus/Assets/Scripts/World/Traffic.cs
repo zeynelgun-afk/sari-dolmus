@@ -99,6 +99,7 @@ namespace SariDolmus
         const float IdmT = 1.5f, IdmS0 = 2f, IdmA = 1.6f, IdmB = 2f, StopLineBack = 3f;
 
         BusController bus;
+        public BusController Bus => bus;
         float simTime;
         int redRunCooldownFrames;
 

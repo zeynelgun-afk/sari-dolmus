@@ -211,6 +211,40 @@ Yol türleri (tam): residential 396, secondary 117, primary 104, unclassified 22
     - `natural=water`, `landuse=forest`, `amenity=marketplace` alanları
     - 4 `bench` ve 1 `fountain`, `shops` listesine dükkân gibi giriyor (eskisinde de öyle)
 
+## Tam mahalle oyunda (2026-12-07, 0.7.3'e)
+Oyundaki "Huzurevleri" haritası artık mahallenin tamamı (`Assets/Resources/Map/HuzurevleriTam.json`). Eski 1 km'lik dosya (`Huzurevleri.json`) yalnız test için duruyor (`-sdOsmMap Huzurevleri`); başka orijinde olduğu için ışığı yeni bake'e uymaz.
+
+**Üretme:**
+`python3 tools/osm_convert.py --in data/osm/huzurevleri_tam.osm.json --boundary data/osm/huzurevleri_sinir.geojson --buffer 50 --lat0 37.0411119 --lon0 35.2812096 --name HuzurevleriTam --drop-kinds motorway,motorway_link --cut-grade --start=-204,-328 --out unity/SariDolmus/Assets/Resources/Map/HuzurevleriTam.json`
+- Yeni seçenekler varsayılan kipi değiştirmez (1 km'lik dönüşüm yine sha256 6a5e13ab…, `data/osm/HuzurevleriTam.json` yine b1e3387c…).
+- `--drop-kinds motorway,motorway_link`: Adana–Silifke Otoyolu ve rampaları haritada yok (yeşil koridor boş kalır). Otoyolun iki yanı batıda Türkmenbaşı, doğuda Alparslan Türkeş bulvarıyla bağlı.
+- `--cut-grade`: ortak düğümü olmadan kesişen iki yoldan sınıfı yüksek olanın köprü/tünel parçası çıkarılır, geride kalan çıkmaz kollar önceki kavşağa kadar budanır (kapalı uç bırakmaz). Üç yer: Türkmenbaşı Bulvarı'nın Hilmi Kürklü Caddesi altındaki tüneli (yan yollar düz kavşakla geçer), Alparslan Türkeş Bulvarı'nın Kasım Ener göbeği üstündeki ve Mavi Bulvar üstündeki trunk köprüleri (yanlardaki primary kollar düz geçer). Otoyolun üstündeki köprüler (Türkmenbaşı, Alparslan Türkeş primary) çakışma kalmadığı için zeminde düz yol.
+- `--start x,z`: dolmuş `80. Yıl Caddesi`'nin bu noktaya en yakın parçasında başlar (eski 1 km haritanın merkezi; ilk görüntü eskisiyle aynı yer).
+- Sonuç: 2.774 düğüm, 678 yol, 1.214 bina (11'i şeride taştığı için konmaz), 247 alan, 56 durak. Oyunda 887 kavşak düğümü, 1.267 kenar, 140 harita kenarı düğümü.
+
+**Göbekli kavşaklar:** 43 `junction=roundabout` parçası tek yönlü kenar olarak geliyor; kavşak dolgusu ve kaldırım kesimi bunları düzgün halka çiziyor, ortadaki ada OSM'deki çim alanla ya da toprakla dolu (tarama: Ali Bozdoğanoğlu / Mavi Bulvar, Kasım Ener, Turgut Özal göbekleri). Göbekte yol verme kuralı yok (eskisi gibi).
+
+**Oyun tarafı** (`unity/CLAUDE.md` → "Tam mahalle"): çokgen sınırı, kenar duvarları, trafik/yaya balonu, `LazyCells`, İTİMAT 4 hattı, yeni online kanalı.
+
+**Işık bake (APV):** `OsmBake` artık tam haritayı bake eder, prob aralığı 4,5 m (1 km haritada 3 m idi; `SD_APV_SPACING` ile değişir). 2026-12-07, Linux, `-force-vulkan`, CPU lightmapper: 51,4 dk (Bake() 50,8 dk; 8,6 dk "packing", gerisi LightBaker 12 çekirdek), 4.285.910 prob, 30.202 statik renderer. `Assets/Generated/Osm` 318 → 478 MB (git dışı); oyuna giren hücre verisi CellData 100 → 151 MB (+ aynı boyda CellOptionalData). Linux derlemesi 370 → 422 MB.
+
+**Ölçüm (2026-12-07, Radeon 890M, 2880×1800, Yüksek, power-saver; 0.7.2 derlemesi ile yeni derleme sırayla, iki çift; `-sdPerf -sdPerfQuick -sdPerfViews street,cab`; makine bake'ten sonra ısınmıştı, iki derleme de sabah ölçümünden ~1,6 kat yavaş, karşılaştırma çift içinde):**
+
+| | eski 1 km (0.7.2) | tam mahalle |
+|---|---|---|
+| GPU street (medyan ms) | 21,09 / 20,64 | 19,84 / 19,95 |
+| GPU cab | 27,39 / 27,24 | 25,78 / 25,77 |
+| ana iş parçacığı işi street (dünya akarken / donuk) | 22,8–23,1 / 13,7–13,9 | 24,1–24,7 / 15,2–15,6 |
+| ana iş parçacığı işi cab | 26,3–28,2 / 16,2–16,6 | 29,9–31,1 / 17,3–17,8 |
+| `[SariDolmus] map` satırı / ilk AutoShot satırı (süreçten) | 4,5 / 9,5 s | 5,0 / 10,5–11,0 s |
+| harita kurulumu (Awake içi) | — | 2,0 s (Awake toplam 3,4 s) |
+| RSS (ölçüm boyunca medyan) | 973–982 MB | 1.362–1.366 MB |
+| amdgpu GTT (medyan) | 2.509–2.535 MB | 1.902–2.317 MB |
+| birleşik mesh tamponları | 315 MB | 223 MB (`LazyCells` kapalıyken 887 MB) |
+
+- Sabah (makine serin, aynı ölçüm, ardışık tek koşu): eski street GPU 12,74 / cab 16,01 ms, yeni 13,34 / 18,09; ana iş street 8,79 → 10,05 ms.
+- Ekran kartı tarafı eskisi kadar (yeni bake'te biraz hızlı). Ana iş parçacığı ~1–2 ms ağır: sahnede 3 kat ağaç (7.363), şehir hücresi ve kavşak/sinyal var; Unity'nin görünürlük ayıklaması bunları dolaşıyor (`parked cars off` A/B'si, LazyCells'ten önce: −0,7…−0,8 ms). Ağaçları da hücre hücre kurmak sonraki adım olabilir.
+
 ## Aşamalar
 1. veri + dönüştürücü
 2. yollar ve binalar (bake'siz)

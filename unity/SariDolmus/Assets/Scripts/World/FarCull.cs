@@ -65,6 +65,25 @@ namespace SariDolmus
             }
         }
 
+        /// <summary>A renderer made after Register (LazyCells): joins its grid cell, switched off if the cell is.</summary>
+        public void Add(Renderer r)
+        {
+            bool detail = r.gameObject.layer == MeshBatch.DetailLayer;
+            var b = r.bounds;
+            int kx = Mathf.FloorToInt(b.center.x / CellSize), kz = Mathf.FloorToInt(b.center.z / CellSize);
+            if (!lazyIndex.TryGetValue((kx, kz, detail), out var cell))
+            {
+                cell = new Cell { b = b, detail = detail };
+                lazyIndex[(kx, kz, detail)] = cell; cells.Add(cell);
+            }
+            else cell.b.Encapsulate(b);
+            if (cell.rs.Count > 64 && cell.rs.Count % 64 == 0) cell.rs.RemoveAll(x => x == null);   // dropped cells leave nulls
+            cell.rs.Add(r);
+            if (cell.off) { r.forceRenderingOff = true; OffRenderers++; }
+            Registered++;
+        }
+        readonly Dictionary<(int, int, bool), Cell> lazyIndex = new Dictionary<(int, int, bool), Cell>();
+
         // last frame's view, for movers that ask before the camera moves this frame (traffic / walkers tick in Update)
         static Vector3 lastPos, lastFwd; static float lastLimit = float.MaxValue;
         /// <summary>Tests (PerfBench legacy A/B): movers always place their transforms.</summary>

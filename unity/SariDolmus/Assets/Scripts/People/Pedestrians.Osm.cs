@@ -14,12 +14,28 @@ namespace SariDolmus
         int stateCrossed;
         public int OsmCrossings => stateCrossed;   // tests
 
+        // whole-neighbourhood map: walkers live within BubbleR of the dolmuş; one farther away is moved to a sidewalk
+        // RingMin–RingMax away (beyond the fog end), like the cars (Traffic.Osm.cs)
+        const float BubbleR = 440f, RingMin = 310f, RingMax = 420f;
+        Vector2[] edgeMid;
+        readonly System.Collections.Generic.List<int> ringBuf = new System.Collections.Generic.List<int>();
+        int bubbleNext;
+        public int BubbleMoves;   // tests
+
+        Vector2 BusPos => traffic != null && traffic.Bus != null ? new Vector2(traffic.Bus.X, traffic.Bus.Z) : Vector2.zero;
+
         void BuildOsm(int count)
         {
             var net = RoadNet.Current; if (net == null) return;
+            edgeMid = new Vector2[net.Edges.Count];
+            for (int i = 0; i < net.Edges.Count; i++) edgeMid[i] = RoadNet.PointAt(net.Edges[i], net.Edges[i].len / 2, out _);
+            var pool = new System.Collections.Generic.List<RoadNet.Edge>();
+            var b0 = BusPos;
+            foreach (var e0 in net.Edges) if (!Game.OsmBig || (edgeMid[e0.id] - b0).magnitude < BubbleR - 60) pool.Add(e0);
+            if (pool.Count == 0) pool.AddRange(net.Edges);
             for (int k = 0, tries = 0; walkers.Count < count && tries < count * 5; k++, tries++)
             {
-                var e = net.Edges[(int)(MatLib.Hash(k, 1, 2727) * net.Edges.Count) % net.Edges.Count];
+                var e = pool[(int)(MatLib.Hash(k, 1, 2727) * pool.Count) % pool.Count];
                 if (e.len < 15) continue;
                 var w = new Walker { edge = e.id, side = MatLib.Hash(k, 2, 2727) < .5f ? 1 : -1, s = Mathf.Lerp(5, e.len - 5, MatLib.Hash(k, 3, 2727)),
                                      dir = MatLib.Hash(k, 4, 2727) < .5f ? 1 : -1, sp = 1.05f + MatLib.Hash(k, 5, 2727) * .5f };
@@ -38,9 +54,53 @@ namespace SariDolmus
             return p + RoadNet.Right(t) * side * (e.width / 2 + inset);
         }
 
+        /// <summary>Tests (teleports): every walker to a sidewalk 30 m – RingMax around p.</summary>
+        public void ScatterAround(Vector2 p)
+        {
+            var net = RoadNet.Current; if (net == null || edgeMid == null) return;
+            foreach (var w in walkers) { w.state = 0; Relocate(net, w, p, 30f, RingMax); }
+        }
+
+        void RelocateFar(RoadNet net)
+        {
+            if (!Game.OsmBig || walkers.Count == 0) return;
+            var b = BusPos;
+            for (int k = 0; k < 4; k++)
+            {
+                var w = walkers[bubbleNext++ % walkers.Count];
+                if (w.state == 2) continue;
+                var q = w.p.transform.position;
+                if ((new Vector2(q.x, q.z) - b).sqrMagnitude < BubbleR * BubbleR) continue;
+                Relocate(net, w, b, RingMin, RingMax);
+            }
+        }
+
+        void Relocate(RoadNet net, Walker w, Vector2 b, float rMin, float rMax)
+        {
+            ringBuf.Clear();
+            for (int i = 0; i < edgeMid.Length; i++)
+            {
+                float dm = (edgeMid[i] - b).magnitude;
+                if (dm > rMin && dm < rMax && net.Edges[i].len >= 15) ringBuf.Add(i);
+            }
+            if (ringBuf.Count == 0) return;
+            for (int tries = 0; tries < 6; tries++)
+            {
+                var e = net.Edges[ringBuf[Random.Range(0, ringBuf.Count)]];
+                int side = Random.value < .5f ? 1 : -1; float s = Random.Range(5f, e.len - 5f);
+                var p = SidewalkPoint(e, side, s, out var t);
+                if (OsmCity.Current != null && (OsmCity.Current.InsideBuildingPad(p, .3f) || OsmCity.Current.WalkBlocked(e, side, s))) continue;
+                w.edge = e.id; w.side = side; w.s = s; w.dir = Random.value < .5f ? 1 : -1; w.state = 0;
+                w.p.transform.SetPositionAndRotation(new Vector3(p.x, .2f, p.y), Quaternion.Euler(0, Mathf.Atan2(t.x, t.y) * Mathf.Rad2Deg, 0));
+                BubbleMoves++;
+                return;
+            }
+        }
+
         void TickOsm(float dt)
         {
             var net = RoadNet.Current; if (net == null) return;
+            RelocateFar(net);
             var cm = Camera.main; var cam = cm != null ? cm.transform.position : Vector3.zero;
             foreach (var w in walkers)
             {

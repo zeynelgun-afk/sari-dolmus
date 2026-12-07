@@ -15,9 +15,9 @@ namespace SariDolmus
         const float Y = 120f;   // above the tallest towers (14 floors ≈ 50 m), below the map camera (200 m)
 
         Game game;
-        Mesh ribbon, pin;
-        Material pickMat, dropMat, pinRing;
-        MeshRenderer ribbonR, pinR, ringR;
+        Mesh ribbon, pin, line;
+        Material pickMat, dropMat, pinRing, lineMat;
+        MeshRenderer ribbonR, pinR, ringR, lineR;
         Transform pinT, ringT;
         readonly List<Vector2> pts = new List<Vector2>();
         readonly List<Vector3> verts = new List<Vector3>();
@@ -49,6 +49,11 @@ namespace SariDolmus
             ringR = Part("RouteStopRing", pin, out ringT);
             ringR.sharedMaterial = pinRing;
             pinR = Part("RouteStop", pin, out pinT);
+            // the dolmuş line (İTİMAT 4, Mission.LinePts) as a thinner blue band under the GPS route
+            lineMat = MatLib.Emissive(MatLib.Hex(0x2b6fd6), MatLib.Hex(0x2b6fd6), .3f);
+            line = new Mesh { name = "LineRibbon" };
+            lineR = Part("DolmusLine", line, out _);
+            lineR.sharedMaterial = lineMat;
             // the main camera never draws the GPS layer
             var cam = Camera.main;
             if (cam != null) cam.cullingMask &= ~(1 << Layer);
@@ -87,6 +92,8 @@ namespace SariDolmus
             if (Mathf.Abs(w - width) < .05f) return;
             width = w;
             RebuildRibbon();
+            var lp = game.mission != null ? game.mission.LinePts : null;
+            if (lp != null && lp.Count >= 2) Ribbon(line, lp, width * .35f, Y - 1f, verts, tris);
         }
 
         void LateUpdate()
@@ -140,8 +147,13 @@ namespace SariDolmus
 
         void RebuildRibbon()
         {
-            verts.Clear(); tris.Clear();
             if (!HasRoute || pts.Count < 2 || width <= 0) { ribbon.Clear(); return; }
+            Ribbon(ribbon, pts, width, Y, verts, tris);
+        }
+
+        static void Ribbon(Mesh mesh, List<Vector2> pts, float width, float Y, List<Vector3> verts, List<int> tris)
+        {
+            verts.Clear(); tris.Clear();
             float h = width / 2;
             for (int i = 0; i + 1 < pts.Count; i++)
             {
@@ -156,9 +168,10 @@ namespace SariDolmus
                 for (int j = 0; j < 8; j++) { float an = j * Mathf.PI / 4; verts.Add(new Vector3(b.x + Mathf.Cos(an) * h, Y, b.y + Mathf.Sin(an) * h)); }
                 for (int j = 0; j < 8; j++) { tris.Add(c); tris.Add(c + 1 + (j + 1) % 8); tris.Add(c + 1 + j); }
             }
-            ribbon.Clear();
-            ribbon.SetVertices(verts); ribbon.SetTriangles(tris, 0);
-            ribbon.RecalculateNormals(); ribbon.RecalculateBounds();
+            mesh.Clear();
+            if (verts.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(verts); mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals(); mesh.RecalculateBounds();
         }
     }
 }

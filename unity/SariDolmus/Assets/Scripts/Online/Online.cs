@@ -25,7 +25,9 @@ namespace SariDolmus
         const string Key = "sb_publishable_bV9cE4i-4JG_Dvx1Xw6p-Q_eHpqS4B0";
         // one channel per map: drivers in Huzurevleri must not appear in the made-up city (positions are map-local).
         // The grid city keeps the old name so it still meets players on 0.2–0.3.
-        readonly string Topic = Game.Osm ? "realtime:sari-dolmus-huzurevleri-v1" : "realtime:sari-dolmus-v1";
+        // one channel per map; the whole-neighbourhood map (0.7.3) has new coordinates (another origin), so it must not
+        // meet 0.7.2 players on the old Huzurevleri channel
+        readonly string Topic = !Game.Osm ? "realtime:sari-dolmus-v1" : Game.OsmBig ? "realtime:sari-dolmus-huzurevleri-tam-v1" : "realtime:sari-dolmus-huzurevleri-v1";
         const float SendHz = 8f, Delay = .15f, Timeout = 6f;
 
         public static Online Instance;

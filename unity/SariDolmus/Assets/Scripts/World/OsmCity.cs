@@ -54,7 +54,7 @@ namespace SariDolmus
             CamObstacles.Segments.Clear();
 
             cells = new CellMeshes();
-            batch = new MeshBatch();
+            batch = new MeshBatch { Lazy = Game.OsmBig };   // polygon map: merged near the camera only (LazyCells)
             Materials();
             Ground();
             Roads();
@@ -70,25 +70,86 @@ namespace SariDolmus
             cells.Flush(transform, "Osm");
             batch.Flush(transform, "OsmParts");
 
-            // keep the bus inside the extract: walls a little beyond the playable square
-            float big = 1e4f, e = m.half + 45;
-            City.Rects.Add(new Rect2(-big, big, -big, -e));
-            City.Rects.Add(new Rect2(-big, big, e, big));
-            City.Rects.Add(new Rect2(-big, -e, -big, big));
-            City.Rects.Add(new Rect2(e, big, -big, big));
+            // keep the bus inside the extract: walls a little beyond the playable square / polygon
+            if (m.IsPolygon) EdgeWalls(m, 45f);
+            else
+            {
+                float big = 1e4f, e = m.half + 45;
+                City.Rects.Add(new Rect2(-big, big, -big, -e));
+                City.Rects.Add(new Rect2(-big, big, e, big));
+                City.Rects.Add(new Rect2(-big, -e, -big, big));
+                City.Rects.Add(new Rect2(e, big, -big, big));
+            }
 
             // no bake yet: one realtime reflection probe so glass and paint pick up the sky and the blocks
             if (Application.isPlaying)
             {
                 var probeGo = new GameObject("ReflectionProbe");
                 probeGo.transform.SetParent(transform, false);
-                probeGo.transform.position = new Vector3(0, 14, 0);
+                var c = m.Centre;
+                probeGo.transform.position = new Vector3(c.x, 14, c.y);
                 var probe = probeGo.AddComponent<ReflectionProbe>();
                 probe.mode = ReflectionProbeMode.Realtime;
                 probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
-                probe.size = new Vector3(m.half * 2 + 200, 160, m.half * 2 + 200);
+                probe.size = new Vector3(m.Max.x - m.Min.x + 200, 160, m.Max.y - m.Min.y + 200);
                 probe.resolution = 256;
                 probe.RenderProbe();
+            }
+        }
+
+        /// <summary>Tests: wall pieces around a polygon map.</summary>
+        public int EdgeWallCount;
+
+        /// <summary>
+        /// Polygon maps: a ring of wall boxes `beyond` metres outside the region (boundary + buffer), where the roads
+        /// leave the map (they run on ~15 m past it, like the square maps' walls at half + 45). The ring is the
+        /// boundary offset outwards; pieces of the offset that come closer to the boundary than intended (inside
+        /// concave bends, where the naive offset folds over) are dropped.
+        /// </summary>
+        void EdgeWalls(MapData m, float beyond)
+        {
+            var root = new GameObject("MapEdge"); root.transform.SetParent(transform, false);
+            float d = m.buffer + beyond;
+            var ring = m.Ring; int n = ring.Length;
+            bool ccw = RoadNet.SignedArea(ring) > 0;
+            // resample the ring every ~8 m and push each point out along the averaged normal
+            var pts = new List<Vector2>();
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 a = ring[i], b = ring[(i + 1) % n];
+                int k = Mathf.Max(1, Mathf.CeilToInt((b - a).magnitude / 8f));
+                for (int j = 0; j < k; j++) pts.Add(Vector2.Lerp(a, b, j / (float)k));
+            }
+            var nrms = new List<Vector2>();
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vector2 prev = pts[(i - 1 + pts.Count) % pts.Count], next = pts[(i + 1) % pts.Count];
+                var t = (next - prev).normalized; nrms.Add(ccw ? RoadNet.Right(t) : -RoadNet.Right(t));   // outwards
+            }
+            // between samples whose normals turn a lot (convex corners) add points along the arc, so every chord of
+            // the offset stays ~d from the boundary
+            var outP = new List<Vector2>();
+            for (int i = 0; i < pts.Count; i++)
+            {
+                int j = (i + 1) % pts.Count;
+                int k = Mathf.Clamp(Mathf.CeilToInt(Vector2.Angle(nrms[i], nrms[j]) / 6f), 1, 30);
+                for (int q = 0; q < k; q++)
+                {
+                    float u = q / (float)k;
+                    outP.Add(Vector2.Lerp(pts[i], pts[j], u) + Vector2.Lerp(nrms[i], nrms[j], u).normalized * d);
+                }
+            }
+            var wall = new PhysicsMaterial("Wall") { dynamicFriction = .2f, staticFriction = .2f, bounciness = .05f, frictionCombine = PhysicsMaterialCombine.Minimum };
+            for (int i = 0; i < outP.Count; i++)
+            {
+                Vector2 a = outP[i], b = outP[(i + 1) % outP.Count];
+                float len = (b - a).magnitude; if (len < .5f) continue;
+                var mid = (a + b) / 2;
+                if (m.RingDist(mid) < d - 6f) continue;   // folded back inside a concave bend
+                var go = new GameObject("EdgeWall"); go.transform.SetParent(root.transform, false);
+                go.transform.SetPositionAndRotation(new Vector3(mid.x, 1.5f, mid.y), Quaternion.LookRotation(new Vector3(b.x - a.x, 0, b.y - a.y)));
+                var bc = go.AddComponent<BoxCollider>(); bc.size = new Vector3(2f, 3f, len + 2f); bc.sharedMaterial = wall;
+                EdgeWallCount++;
             }
         }
 
@@ -158,9 +219,10 @@ namespace SariDolmus
         // ---------- ground, roads ----------
         void Ground()
         {
-            float s = (Map.half + 300) * 2;
+            float s = (Map.Extent + 300) * 2;
             var g = GameObject.CreatePrimitive(PrimitiveType.Plane);
             g.name = "Ground"; g.transform.SetParent(transform, false);
+            g.transform.localPosition = new Vector3(Map.Centre.x, 0, Map.Centre.y);
             g.transform.localScale = new Vector3(s / 10, 1, s / 10);
             var m = new Material(lot); m.name = "GrassLot"; m.SetTextureScale("_BaseMap", Vector2.one * (s / 9f));
             g.GetComponent<MeshRenderer>().sharedMaterial = m;
@@ -212,7 +274,7 @@ namespace SariDolmus
         void DeadEnds()
         {
             foreach (var n in Net.Nodes)
-                if (n.edges.Count == 1 && Mathf.Abs(n.p.x) < Map.half - 5 && Mathf.Abs(n.p.y) < Map.half - 5) TurningCircle(n);
+                if (n.edges.Count == 1 && Map.InPlay(n.p, -5)) TurningCircle(n);
         }
 
         /// <summary>Tests: dead ends inside the map finished with a turning circle.</summary>
@@ -262,32 +324,9 @@ namespace SariDolmus
         readonly Dictionary<(int, int), float[]> walkInset = new Dictionary<(int, int), float[]>();
         const float WalkStep = 3f;
 
-        bool NearBuilding(Vector2 p, float pad)
-        {
-            if (buildingBounds.Count != BuildingPolys.Count)
-            {
-                buildingBounds.Clear();
-                foreach (var poly in BuildingPolys)
-                {
-                    Vector2 mn = poly[0], mx = poly[0]; foreach (var q in poly) { mn = Vector2.Min(mn, q); mx = Vector2.Max(mx, q); }
-                    buildingBounds.Add(Rect.MinMaxRect(mn.x, mn.y, mx.x, mx.y));
-                }
-            }
-            for (int i = 0; i < BuildingPolys.Count; i++)
-            {
-                var b = buildingBounds[i];
-                if (p.x < b.xMin - pad || p.x > b.xMax + pad || p.y < b.yMin - pad || p.y > b.yMax + pad) continue;
-                var poly = BuildingPolys[i];
-                if (RoadNet.Inside(poly, p)) return true;
-                for (int k = 0, j = poly.Length - 1; k < poly.Length; j = k++)
-                {
-                    var a = poly[j]; var dd = poly[k] - a; float l2 = dd.sqrMagnitude; if (l2 < 1e-6f) continue;
-                    var q = a + dd * Mathf.Clamp01(Vector2.Dot(p - a, dd) / l2);
-                    if ((p - q).sqrMagnitude < pad * pad) return true;
-                }
-            }
-            return false;
-        }
+        bool NearBuilding(Vector2 p, float pad) => buildingGrid.InsidePad(p, pad);
+        /// <summary>The footprints (same order as BuildingPolys) on a grid: point-in-building queries ask only nearby ones.</summary>
+        readonly PolyGrid buildingGrid = new PolyGrid();
 
         /// <summary>How far from the kerb a pedestrian can walk on this sidewalk (≤ 1.4 m; less where a wall is close).</summary>
         public float WalkInset(RoadNet.Edge e, int side, float s)
@@ -915,7 +954,7 @@ namespace SariDolmus
                        : area >= 200 ? 7 + (int)(H(1) * 6)
                        : 3 + (int)(H(1) * 4);
             float top = small ? floors * 3.2f : kind == Kind.Market ? 5.4f : GF + floors * FH + .6f;
-            BuildingPolys.Add(poly); BuildingHeights.Add(top);
+            BuildingPolys.Add(poly); BuildingHeights.Add(top); buildingGrid.Add(poly);
             var wall = kind == Kind.School ? SchoolWall() : wallMats[(int)(H(2) * wallMats.Length) % wallMats.Length];
             int glassHex = GlassCols[(int)(H(3) * GlassCols.Length) % GlassCols.Length];
             float balStyle = kind == Kind.Housing ? H(4) : 1f;   // < .35 solid panels, < .7 glass, else no balconies
@@ -1289,7 +1328,7 @@ namespace SariDolmus
             }
         }
 
-        bool InsideBuilding(Vector2 p) { foreach (var poly in BuildingPolys) if (RoadNet.Inside(poly, p)) return true; return false; }
+        bool InsideBuilding(Vector2 p) => buildingGrid.Inside(p);
 
         // ---------- parked cars ----------
         readonly List<(Vector2 p, float r)> reserved = new List<(Vector2, float)>();
@@ -1343,6 +1382,25 @@ namespace SariDolmus
             }
             var carRoot = new GameObject("ParkedCars").transform; carRoot.SetParent(transform, false);
             var colRoot = new GameObject("ParkedColliders").transform; colRoot.SetParent(transform, false);
+            // whole-neighbourhood map: ~4200 cars = 21 000 part renderers, most of them far away; their renderers are
+            // made per 60 m cell only near the camera (LazyCells); the colliders stay
+            bool lazy = Game.OsmBig && Application.isPlaying;
+            var lazyCars = new Dictionary<(int, int), List<(int kind, Matrix4x4 M, int col)>>();
+            void Spawn(Transform parent, int kind, Matrix4x4 M, int col)
+            {
+                foreach (var part in parts[kind])
+                {
+                    var pm = M * part.m;
+                    var pg = new GameObject("ParkedPart") { layer = MeshBatch.DetailLayer };   // culled with the other detail
+                    pg.transform.SetParent(parent, false);
+                    pg.transform.SetPositionAndRotation(pm.GetPosition(), pm.rotation);
+                    pg.transform.localScale = pm.lossyScale;
+                    pg.AddComponent<MeshFilter>().sharedMesh = part.mesh;
+                    var mats = Mats(part.mats, col);
+                    if (LazyCells.Remap != null) { var rm = new Material[mats.Length]; for (int i = 0; i < mats.Length; i++) rm[i] = LazyCells.Remap(mats[i]); mats = rm; }
+                    pg.AddComponent<MeshRenderer>().sharedMaterials = mats;
+                }
+            }
             foreach (var e in Net.Edges)
             {
                 if (e.parking <= 0) continue;
@@ -1364,39 +1422,33 @@ namespace SariDolmus
                         int col = cols[(int)(MatLib.Hash(h, 3, 5353) * cols.Length) % cols.Length];
                         var rot = Quaternion.Euler(0, Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg + (MatLib.Hash(h, 4, 5353) - .5f) * 4f, 0);
                         var M = Matrix4x4.TRS(new Vector3(p.x, .02f, p.y), rot, Vector3.one);
-                        foreach (var part in parts[kind])
+                        if (lazy)
                         {
-                            var pm = M * part.m;
-                            var pg = new GameObject("ParkedPart") { layer = MeshBatch.DetailLayer };   // culled with the other detail
-                            pg.transform.SetParent(carRoot, false);
-                            pg.transform.SetPositionAndRotation(pm.GetPosition(), pm.rotation);
-                            pg.transform.localScale = pm.lossyScale;
-                            pg.AddComponent<MeshFilter>().sharedMesh = part.mesh;
-                            pg.AddComponent<MeshRenderer>().sharedMaterials = Mats(part.mats, col);
+                            var key = (Mathf.FloorToInt(p.x / 60f), Mathf.FloorToInt(p.y / 60f));
+                            if (!lazyCars.TryGetValue(key, out var lst)) lazyCars[key] = lst = new List<(int, Matrix4x4, int)>();
+                            lst.Add((kind, M, col));
                         }
+                        else Spawn(carRoot, kind, M, col);
                         var go = new GameObject("Parked"); go.transform.SetParent(colRoot, false);
                         go.transform.SetPositionAndRotation(new Vector3(p.x, .05f + dims[kind].y / 2, p.y), rot);
                         go.AddComponent<BoxCollider>().size = dims[kind];
                         Parked++;
                     }
             }
+            foreach (var kv in lazyCars)
+            {
+                var list = kv.Value;
+                LazyCells.Get().AddSpawner(parent =>
+                {
+                    var cell = new GameObject("ParkedCell").transform; cell.SetParent(parent, false);
+                    foreach (var (kind, M, col) in list) Spawn(cell, kind, M, col);
+                    return cell.gameObject;
+                }, new Vector2((kv.Key.Item1 + .5f) * 60f, (kv.Key.Item2 + .5f) * 60f), carRoot, "ParkedCell");
+            }
         }
 
         /// <summary>Inside a building or within `pad` metres of one of its walls.</summary>
-        public bool InsideBuildingPad(Vector2 p, float pad)
-        {
-            foreach (var poly in BuildingPolys)
-            {
-                if (RoadNet.Inside(poly, p)) return true;
-                for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
-                {
-                    var a = poly[j]; var d = poly[i] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-6f) continue;
-                    var q = a + d * Mathf.Clamp01(Vector2.Dot(p - a, d) / l2);
-                    if ((p - q).sqrMagnitude < pad * pad) return true;
-                }
-            }
-            return false;
-        }
+        public bool InsideBuildingPad(Vector2 p, float pad) => buildingGrid.InsidePad(p, pad);
 
         bool OnRoad(Vector2 p, float pad)
         {
@@ -1408,22 +1460,32 @@ namespace SariDolmus
         bool OnCarriageway(Vector2 p)
         {
             if (OnRoad(p, -.15f) || InTurningCircle(p)) return true;
-            foreach (var n in Net.Nodes) if (n.radius > 0 && (p - n.p).sqrMagnitude < n.radius * n.radius) return true;
+            Net.EdgesNear(p, 30f, nearBuf);   // junction fills are at most ~15 m across
+            foreach (int ei in nearBuf)
+            {
+                var e = Net.Edges[ei];
+                var na = Net.Nodes[e.a]; if (na.radius > 0 && (p - na.p).sqrMagnitude < na.radius * na.radius) return true;
+                var nb = Net.Nodes[e.b]; if (nb.radius > 0 && (p - nb.p).sqrMagnitude < nb.radius * nb.radius) return true;
+            }
             return false;
         }
 
+        readonly List<int> nearBuf = new List<int>();
         bool OnSidewalk(Vector2 p) => OnWalk(p);
 
         /// <summary>Bus spawn: right lane of the longest stretch of the named road, mid-way, facing a→b.</summary>
-        public void SpawnOn(string road, out Vector2 pos, out float heading)
+        public void SpawnOn(string road, out Vector2 pos, out float heading) => SpawnOn(road, Map.StartNear, out pos, out heading);
+
+        public void SpawnOn(string road, Vector2 near, out Vector2 pos, out float heading)
         {
-            // the named road's segment (at least 40 m long) whose middle is closest to the map centre:
-            // the longest segment sat at the edge of the 1 km extract, in empty fields
+            // the named road's segment (at least 40 m long) whose middle is closest to `near` (the map centre; on the
+            // whole-neighbourhood map the old 1 km map's centre): the longest segment sat at the edge of the 1 km
+            // extract, in empty fields
             RoadNet.Edge best = null; float bestD = float.MaxValue;
             foreach (var e in Net.Edges)
             {
                 if (e.name != road || e.len < 40) continue;
-                float d = RoadNet.PointAt(e, e.len / 2, out _).sqrMagnitude;
+                float d = (RoadNet.PointAt(e, e.len / 2, out _) - near).sqrMagnitude;
                 if (d < bestD) { bestD = d; best = e; }
             }
             if (best == null) best = Net.Edges[0];

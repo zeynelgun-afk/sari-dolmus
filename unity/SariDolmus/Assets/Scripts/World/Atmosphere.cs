@@ -126,6 +126,26 @@ namespace SariDolmus
                 }
                 if (changed) r.sharedMaterials = mats;
             }
+            // the whole-neighbourhood map builds most detail meshes later, near the camera (LazyCells): clone their
+            // materials now too and hand the clones over
+            if (LazyCells.Instance != null)
+            {
+                foreach (var m in LazyCells.Instance.Materials())
+                {
+                    if (m == null || cloned.ContainsKey(m)) continue;
+                    string n = m.name;
+                    bool ground = n.StartsWith("Asphalt") || n.StartsWith("Sidewalk") || n.StartsWith("Grass");
+                    bool window = n.StartsWith("Glass"), leaf = n.StartsWith("Leaf") || n.StartsWith("Frond");
+                    if (!ground && !window && !leaf) continue;
+                    var c = new Material(m) { name = m.name };
+                    cloned[m] = c;
+                    if (ground) wetMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white, c.HasProperty("_Smoothness") ? c.GetFloat("_Smoothness") : .1f, n.StartsWith("Grass")));
+                    else if (leaf) leafMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white, n.Contains("Evergreen") || n.Contains("Cypress") || n.StartsWith("Frond")));
+                    else if (MatLib.Hash(windowMats.Count, 3, 11) < .45f) windowMats.Add(c);
+                }
+                LazyCells.Remap = m => m != null && cloned.TryGetValue(m, out var c) ? c : m;
+            }
+            else LazyCells.Remap = null;
         }
 
         /// <summary>Tree instances (Blender prefabs "Tree_Plane/Cypress/Palm", also inside the baked city) sway from their base.</summary>

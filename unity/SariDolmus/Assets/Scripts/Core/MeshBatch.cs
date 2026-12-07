@@ -17,6 +17,8 @@ namespace SariDolmus
     {
         public const int DetailLayer = 8;   // unnamed user layer; Camera.layerCullDistances[8] limits its draw distance
         public float CellSize = 60f;       // = block + road; 0 disables chunking
+        /// <summary>Play mode, polygon map: buckets go to LazyCells (merged only near the camera) instead of now.</summary>
+        public bool Lazy;
 
         static Mesh cube, quad, cyl, sphere;
         public static Mesh Cube => cube ? cube : cube = Prim(PrimitiveType.Cube);
@@ -71,6 +73,11 @@ namespace SariDolmus
                 for (int start = 0; start < b.items.Count; start += chunk)
                 {
                     int n = Mathf.Min(chunk, b.items.Count - start);
+                    if (Lazy && Application.isPlaying && CellSize > 0)
+                    {
+                        LazyCells.Get().Add(b.items.GetRange(start, n).ToArray(), b.mat, b.shadows, b.detail, b.cx, b.cz, parent, $"{name}_{b.mat.name}_{b.cx}_{b.cz}");
+                        continue;
+                    }
                     var mesh = new Mesh { indexFormat = IndexFormat.UInt32, name = $"{name}_{b.cx}_{b.cz}" };
                     mesh.CombineMeshes(b.items.GetRange(start, n).ToArray(), true, true);
                     mesh.RecalculateBounds();

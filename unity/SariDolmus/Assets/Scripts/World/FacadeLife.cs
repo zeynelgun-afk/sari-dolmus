@@ -31,7 +31,7 @@ namespace SariDolmus
 
         public void Build()
         {
-            var batch = new MeshBatch();
+            var batch = new MeshBatch { Lazy = Game.OsmBig };
             var textRoot = new GameObject("ShopSignText").transform;
             textRoot.SetParent(transform, false);
 

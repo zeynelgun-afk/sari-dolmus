@@ -20,6 +20,24 @@ namespace SariDolmus
         /// <summary>Real-map mode: the active scene is the OpenStreetMap neighbourhood.</summary>
         public static bool Osm;
         public const string OsmScene = "Huzurevleri", OsmStartRoad = "80. Yıl Caddesi";
+        /// <summary>
+        /// Map files of the real-map scene (Resources/Map): the whole Huzurevleri neighbourhood (since 0.7.3, OSM
+        /// boundary polygon, light bake made for it) and the old ~1 km core of 0.5.0–0.7.2 (other origin; only for
+        /// tests and comparisons: -sdOsmMap Huzurevleri; its lighting no longer matches the scene's bake).
+        /// </summary>
+        public const string FullMapFile = "HuzurevleriTam", CoreMapFile = "Huzurevleri";
+        public static string OsmMapFile
+        {
+            get
+            {
+                var args = System.Environment.GetCommandLineArgs();
+                int i = System.Array.IndexOf(args, "-sdOsmMap");
+                return i >= 0 && i + 1 < args.Length ? args[i + 1] : FullMapFile;
+            }
+        }
+        /// <summary>The loaded real map is a polygon map (the whole neighbourhood): traffic and walkers live in a
+        /// bubble around the dolmuş, the online channel differs.</summary>
+        public static bool OsmBig;
         public OsmCity osmCity;
         public Windscreen windscreen;
         public Mirrors mirrors;
@@ -129,12 +147,22 @@ namespace SariDolmus
             VehicleSpec.Current = VehicleSpec.ById(GameSettings.Vehicle);   // J10 or e-JEST (chosen in the shop)
             RoadNet.Current = null;
             Osm = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == OsmScene;
+            OsmBig = false;
+            if (LazyCells.Instance != null) Destroy(LazyCells.Instance.gameObject);
+            LazyCells.Enabled = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdNoLazy") < 0;   // tests: all cells built
+            var setupClock = System.Diagnostics.Stopwatch.StartNew();
+            float mapSeconds = 0;
             if (Osm)
             {
                 osmCity = new GameObject("OsmCity").AddComponent<OsmCity>();
                 osmCity.transform.SetParent(transform, false);
-                osmCity.Build(MapData.Load(OsmScene));
-                Debug.Log($"[SariDolmus] map: {OsmScene} (OpenStreetMap) buildings={osmCity.BuildingPolys.Count} roads={osmCity.Net.Edges.Count}");
+                string file = OsmMapFile;
+                var md = MapData.Load(file);
+                if (md == null && file != FullMapFile) { file = FullMapFile; md = MapData.Load(file); }
+                OsmBig = md != null && md.IsPolygon;
+                osmCity.Build(md);
+                mapSeconds = (float)setupClock.Elapsed.TotalSeconds;
+                Debug.Log($"[SariDolmus] map: {file} (OpenStreetMap) buildings={osmCity.BuildingPolys.Count} roads={osmCity.Net.Edges.Count} nodes={osmCity.Net.Nodes.Count} polygon={OsmBig} build {mapSeconds:F2} s");
             }
             else
             {
@@ -166,7 +194,9 @@ namespace SariDolmus
 
             pedestrians = new GameObject("Pedestrians").AddComponent<Pedestrians>();
             pedestrians.transform.SetParent(transform, false);
-            pedestrians.Build(traffic, Osm ? Mathf.RoundToInt(70 * Mathf.Clamp((RoadNet.Current != null ? RoadNet.Current.Half : 300) / 300f, 1f, 2f)) : 40);
+            // walkers: 70 on the 600 m extract, growing with the map's side up to 2× (the 1 km map: 119); the whole
+            // neighbourhood keeps the 1 km map's number, in a bubble around the dolmuş (Pedestrians.Osm.cs)
+            pedestrians.Build(traffic, Osm ? Mathf.RoundToInt(70 * Mathf.Clamp((RoadNet.Current != null ? (OsmBig ? 500f : RoadNet.Current.Half) : 300) / 300f, 1f, 2f)) : 40);
 
             if (!Osm)   // grid-only street dressing (the real map brings its own)
             {
@@ -182,6 +212,11 @@ namespace SariDolmus
             facadeLife = new GameObject("FacadeLife").AddComponent<FacadeLife>();         // shop names, laundry, dishes, geraniums
             facadeLife.transform.SetParent(transform, false);
             facadeLife.Build();
+            if (LazyCells.Instance != null)
+            {   // polygon map: the detail meshes around the start now, the rest as the camera comes near (LazyCells)
+                LazyCells.Instance.transform.SetParent(transform, false);
+                LazyCells.Instance.Prime(new Vector2(bus.X, bus.Z));
+            }
             BuildObstacleColliders();   // tree trunks, lamp and signal poles (after Traffic: it adds the signal poles)
 
             var cam = Camera.main;
@@ -226,6 +261,7 @@ namespace SariDolmus
             Online.Create(this);          // other drivers via Supabase Realtime (Settings → Online)
             VoiceChat.Create(this);       // hold V: driver radio over the same channel
             QualityMenu.Apply(cam, motionBlur, filmGrain);
+            Debug.Log($"[SariDolmus] setup: {(Osm ? "map " + mapSeconds.ToString("F2") + " s, " : "")}total {setupClock.Elapsed.TotalSeconds:F2} s (Awake), since start {Time.realtimeSinceStartup:F1} s");
             if (StartOnLoad) { StartOnLoad = false; StartGame(); }   // came from the shop's vehicle swap: no start screen
             else rig.BeginIntro(-2.3f);   // start screen: the camera circles the parked van (front-right, door side first)
         }

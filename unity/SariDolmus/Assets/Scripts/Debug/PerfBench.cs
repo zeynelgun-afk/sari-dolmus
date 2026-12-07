@@ -113,6 +113,8 @@ namespace SariDolmus
                     // paired: every toggle right after its own base (the laptop's power limit drifts by several ms
                     // over a minute, so a single base per view is not a fair reference)
                     var toggles = Toggles(game, v);
+                    var onlyT = Arg("-sdPerfOnly");   // e.g. "lazy|parked": only toggles whose name contains one of these
+                    if (onlyT != null) toggles.RemoveAll(x => System.Array.FindIndex(onlyT.Split('|'), k => x.name.Contains(k)) < 0);
                     int reps = int.TryParse(Arg("-sdPerfReps"), out int rr) ? rr : 1;
                     foreach (var t in toggles)
                     {
@@ -259,6 +261,13 @@ namespace SariDolmus
             bool cab = v.mode == CameraRig.Interior;
             bool full = v.name == "street2" || v.name == "cab" || v.name == "junction";
 
+            if (LazyCells.Instance != null)
+            {   // whole-neighbourhood map: every detail cell built (as without LazyCells) vs only those near the camera
+                Gpu("lazy cells off (all built)", () => LazyCells.Enabled = false, () => LazyCells.Enabled = true, 4f);
+                Cpu("lazy cells off (all built), running", () => LazyCells.Enabled = false, () => LazyCells.Enabled = true, 4f);
+            }
+            var parkedRoot = game.osmCity != null ? game.osmCity.transform.Find("ParkedCars") : null;
+            if (parkedRoot != null) Cpu("parked cars off, running", () => parkedRoot.gameObject.SetActive(false), () => parkedRoot.gameObject.SetActive(true));
             Gpu("far cull off (old behaviour)", () => FarCull.Enabled = false, () => FarCull.Enabled = true, 1f);
             Gpu("detail cull 140 m", () => QualityMenu.TestDetailCull = 140, () => QualityMenu.TestDetailCull = 0, 1f);
             float lodT = QualitySettings.meshLodThreshold;
@@ -438,6 +447,29 @@ namespace SariDolmus
             return l;
         }
 
+        /// <summary>
+        /// Mesh buffer bytes of every distinct mesh in the scene (vertex streams + index buffer), by top-level group:
+        /// what the city's geometry costs in (GPU / shared) memory. Also used by the normal AutoShot run.
+        /// </summary>
+        void LogMeshBytes()
+        {
+            var seen = new HashSet<Mesh>(); var bytes = new Dictionary<string, long>(); long total = 0; int meshes = 0;
+            foreach (var mf in FindObjectsByType<MeshFilter>())
+            {
+                var m = mf.sharedMesh; if (m == null || !seen.Add(m)) continue;
+                long b = 0;
+                for (int st = 0; st < m.vertexBufferCount; st++) b += (long)m.GetVertexBufferStride(st) * m.vertexCount;
+                long idx = 0; for (int sm = 0; sm < m.subMeshCount; sm++) idx += (long)m.GetIndexCount(sm);
+                b += idx * (m.indexFormat == UnityEngine.Rendering.IndexFormat.UInt32 ? 4 : 2);
+                var t = mf.transform; while (t.parent != null && t.parent.parent != null && t.parent.name != "OsmCity") t = t.parent;
+                string key = (t.parent != null && t.parent.name == "OsmCity") ? "OsmCity/" + System.Text.RegularExpressions.Regex.Replace(t.name, @"(_-?\d+)+$|\(Clone\)|_.*", "") : t.root.name + "/" + (t == mf.transform ? "" : t.name);
+                bytes.TryGetValue(key, out var v); bytes[key] = v + b; total += b; meshes++;
+            }
+            var sb = new System.Text.StringBuilder($"mesh bytes: total {total / 1048576f:F0} MB in {meshes} meshes;");
+            foreach (var kv in bytes) if (kv.Value > 1 << 20) sb.Append($" {kv.Key}={kv.Value / 1048576f:F0} MB;");
+            Log(sb.ToString());
+        }
+
         // ---------- setup / scene statistics ----------
         void LogSetup(Game game)
         {
@@ -471,6 +503,7 @@ namespace SariDolmus
             var sb2 = new System.Text.StringBuilder("perf renderers by group (count/enabled/casting/vertices):");
             foreach (var kv in groups) if (kv.Value[0] >= 5 || kv.Value[3] > 20000) sb2.Append($" {kv.Key}={kv.Value[0]}/{kv.Value[1]}/{kv.Value[2]}/{kv.Value[3] / 1000}k;");
             Log(sb2.ToString());
+            LogMeshBytes();
             Log($"perf mesh LOD threshold {QualitySettings.meshLodThreshold}; materials in use: {mats.Count}; lights: {FindObjectsByType<Light>().Length}; reflection probes: {FindObjectsByType<ReflectionProbe>().Length}; cameras: {Camera.allCamerasCount}");
             foreach (var n in new[] { "Tree_Plane", "Tree_Turunc", "Tree_Palm", "Tree_Pine", "Tree_Cypress", "Car", "Van", "Pickup", "Dolmus" })
             {

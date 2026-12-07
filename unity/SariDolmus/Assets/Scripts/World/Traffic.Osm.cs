@@ -56,12 +56,19 @@ namespace SariDolmus
             var prefab = Resources.Load<GameObject>("Models/Car");
             var vanPrefab = Resources.Load<GameObject>("Models/Van");
             var pickupPrefab = Resources.Load<GameObject>("Models/Pickup");
-            // 38 cars on the original 600 m extract; grows with the map's side (not its area) to keep the CPU cost modest
-            int n = Mathf.RoundToInt(38 * Mathf.Clamp(net.Half / 300f, 1f, 2f)), tries = 0;
+            // 38 cars on the original 600 m extract; grows with the map's side (not its area) to keep the CPU cost modest.
+            // The whole neighbourhood keeps the 1 km map's 63 cars, in a bubble around the dolmuş (RelocateFar).
+            edgeMid = new Vector2[net.Edges.Count];
+            for (int i = 0; i < net.Edges.Count; i++) edgeMid[i] = RoadNet.PointAt(net.Edges[i], net.Edges[i].len / 2, out _);
+            var bus0 = new Vector2(bus.X, bus.Z);
+            var pool = new List<RoadNet.Edge>();
+            foreach (var e in net.Edges) if (!Game.OsmBig || (edgeMid[e.id] - bus0).magnitude < BubbleR - 60) pool.Add(e);
+            if (pool.Count == 0) pool.AddRange(net.Edges);
+            int n = Mathf.RoundToInt(38 * Mathf.Clamp((Game.OsmBig ? 500f : net.Half) / 300f, 1f, 2f)), tries = 0;
             for (int k = 0; Cars.Count < n && tries < n * 10; k++, tries++)
             {
                 float h0 = MatLib.Hash(k, 1, 9090), h1 = MatLib.Hash(k, 2, 9090), h2 = MatLib.Hash(k, 3, 9090);
-                var e = net.Edges[(int)(h0 * net.Edges.Count) % net.Edges.Count];
+                var e = pool[(int)(h0 * pool.Count) % pool.Count];
                 int dir = e.oneway ? 1 : (h1 < .5f ? 1 : -1);
                 float s0 = EntryS(e, dir), s1 = ExitS(e, dir);
                 if (s1 - s0 < 8) continue;
@@ -265,6 +272,7 @@ namespace SariDolmus
                 Advance(c, c.v * dt);
                 PlaceOsm(c);
             }
+            RelocateFar();
             CheckBusRedLightOsm();
         }
 
@@ -384,10 +392,73 @@ namespace SariDolmus
             return false;
         }
 
+        // ---------- bubble (whole-neighbourhood map) ----------
+        // The 3 km map would spread the cars thin (and cost CPU for streets nobody sees): cars live within BubbleR of
+        // the dolmuş. A car farther than that is moved to a street RingMin–RingMax away, beyond the fog end (300 m):
+        // it never pops up in view.
+        const float BubbleR = 500f, RingMin = 320f, RingMax = 460f;
+        Vector2[] edgeMid;
+        readonly List<int> ringBuf = new List<int>();
+        int bubbleNext;
+        public int BubbleMoves;   // tests
+
+        void RelocateFar()
+        {
+            if (!Game.OsmBig || Cars.Count == 0) return;
+            var b = new Vector2(bus.X, bus.Z);
+            for (int k = 0; k < 4; k++)   // a few cars per frame is plenty (a car needs ~10 s to drive 150 m)
+            {
+                var c = Cars[bubbleNext++ % Cars.Count];
+                if ((new Vector2(c.x, c.z) - b).sqrMagnitude > BubbleR * BubbleR && RelocateNear(c, b)) BubbleMoves++;
+            }
+        }
+
+        /// <summary>Tests (teleports): every car to a random street 40 m – RingMax around p.</summary>
+        public void ScatterAround(Vector2 p)
+        {
+            if (net == null || edgeMid == null) return;
+            foreach (var c in Cars) RelocateNear(c, p, 40f, RingMax);
+        }
+
+        /// <summary>Puts c on a random street rMin–rMax (default RingMin–RingMax) from p, in a free spot. False if none was found.</summary>
+        bool RelocateNear(Car c, Vector2 p, float rMin = RingMin, float rMax = RingMax)
+        {
+            ringBuf.Clear();
+            for (int i = 0; i < edgeMid.Length; i++)
+            {
+                float dm = (edgeMid[i] - p).magnitude;
+                if (dm > rMin - 40 && dm < rMax + 40) ringBuf.Add(i);
+            }
+            if (ringBuf.Count == 0) return false;
+            for (int tries = 0; tries < 12; tries++)
+            {
+                int ei = ringBuf[Random.Range(0, ringBuf.Count)];
+                var e = net.Edges[ei];
+                int dir = e.oneway ? 1 : (Random.value < .5f ? 1 : -1);
+                float s0 = EntryS(e, dir), s1 = ExitS(e, dir);
+                if (s1 - s0 < 8) continue;
+                int lane = Random.Range(0, Mathf.Max(1, LanesOf(e, dir)));
+                float s = Random.Range(s0, s1 - 4);
+                var q = LanePoint(e, dir, lane, s, out _);
+                float d = (q - p).magnitude;
+                if (d < rMin || d > rMax) continue;
+                bool busy = false;
+                foreach (var o in Cars) if (o != c && (new Vector2(o.x, o.z) - q).sqrMagnitude < 100) { busy = true; break; }
+                if (busy) continue;
+                c.pEdge = -1; c.nextE = -1; c.sig = 0; c.turning = false; c.stuck = 0; c.ghost = 0; c.behindBus = 0;
+                c.edge = ei; c.dir = dir; c.lane = lane; c.s = s; c.v = Mathf.Min(c.vmax, 8f);
+                PlaceOsm(c);
+                c.g.transform.SetPositionAndRotation(new Vector3(c.x, .02f, c.z), Quaternion.Euler(0, c.h * Mathf.Rad2Deg, 0));
+                return true;
+            }
+            return false;
+        }
+
         void Respawn(Car c)
         {
             OsmRespawns++;
             c.pEdge = -1; c.nextE = -1; c.sig = 0;
+            if (Game.OsmBig && RelocateNear(c, new Vector2(bus.X, bus.Z))) return;   // left the map: back into the bubble
             if (entries.Count == 0) { c.dir = -c.dir; c.s = EntryS(net.Edges[c.edge], c.dir); return; }
             for (int tries = 0; tries < 8; tries++)
             {

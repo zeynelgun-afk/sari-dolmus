@@ -148,8 +148,9 @@ namespace SariDolmus
             TickHints(Time.unscaledDeltaTime);
             var b = game.bus;
             bool full = game.MapOpen;
-            mapCam.orthographicSize = full ? (Game.Osm && RoadNet.Current != null ? RoadNet.Current.Half + 40 : City.T / 2 + 30) : 70;
-            if (full) mapCam.transform.SetPositionAndRotation(new Vector3(0, 200, 0), Quaternion.Euler(90, 0, 0));
+            var md = Game.Osm && RoadNet.Current != null ? RoadNet.Current.Map : null;
+            mapCam.orthographicSize = full ? (md != null ? md.Extent + 40 : City.T / 2 + 30) : 70;
+            if (full) mapCam.transform.SetPositionAndRotation(md != null ? new Vector3(md.Centre.x, 200, md.Centre.y) : new Vector3(0, 200, 0), Quaternion.Euler(90, 0, 0));
             else mapCam.transform.SetPositionAndRotation(new Vector3(b.X + b.Fwd.x * 18, 200, b.Z + b.Fwd.z * 18), Quaternion.Euler(90, b.H * Mathf.Rad2Deg, 0));
             var rt = full ? bigRT : mapRT;
             if (mapCam.targetTexture != rt) mapCam.targetTexture = rt;

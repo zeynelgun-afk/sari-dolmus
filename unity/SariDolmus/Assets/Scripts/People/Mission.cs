@@ -107,25 +107,32 @@ namespace SariDolmus
         void OsmStops()
         {
             var net = RoadNet.Current; var city = OsmCity.Current;
-            void Add(RoadNet.Edge e, float s, int side)
+            bool big = Game.OsmBig;
+            // whole neighbourhood: every real stop, but fewer made-up kerbside ones (≈ the 1 km map's density would
+            // be ~400 shelters) and a little farther apart
+            float spacing = big ? 45f : 30f, keep = big ? .38f : .6f;
+            bool Add(RoadNet.Edge e, float s, int side, string name, float gap)
             {
                 var p = RoadNet.PointAt(e, s, out var t);
                 var r = RoadNet.Right(t) * side;                  // road centre → this kerb
                 float hw = e.width / 2;
                 var sign = p + r * (hw + 1.4f); var bus = p + r * e.KerbStop;
-                if (city != null && city.InsideBuildingPad(sign, 1f)) return;
-                if (city != null && city.OnAsphalt(sign, .5f)) return;   // that sidewalk is cut by another street (shallow merge, junction)
-                foreach (var o in Stops) if (new Vector2(o.sx - sign.x, o.sz - sign.y).sqrMagnitude < 30 * 30) return;
-                Stops.Add(new Stop { sx = sign.x, sz = sign.y, px = bus.x, pz = bus.y, fx = -r.x, fz = -r.y, name = string.IsNullOrEmpty(e.name) ? null : e.name });
-                if (e.Major) lineStops.Add(Stops[Stops.Count - 1]);   // the line runs along the main roads
+                if (city != null && city.InsideBuildingPad(sign, 1f)) return false;
+                if (city != null && city.OnAsphalt(sign, .5f)) return false;   // that sidewalk is cut by another street (shallow merge, junction)
+                foreach (var o in Stops) if (new Vector2(o.sx - sign.x, o.sz - sign.y).sqrMagnitude < gap * gap) return false;
+                Stops.Add(new Stop { sx = sign.x, sz = sign.y, px = bus.x, pz = bus.y, fx = -r.x, fz = -r.y, name = name ?? (string.IsNullOrEmpty(e.name) ? null : e.name) });
+                if (!big && e.Major) lineStops.Add(Stops[Stops.Count - 1]);   // the line runs along the main roads
                 city?.ReserveKerb(bus, 11f);   // keep the stop's kerb free of parked cars (placed after the stops)
+                return true;
             }
-            // the real stops first
+            // the real stops first (named after the stop itself when OSM has a name: "Alparslan Türkeş 10B")
             if (city != null)
                 foreach (var st in city.Map.stops)
                 {
                     var e = net.Nearest(new Vector2(st.x, st.z), out var s, out var lat);
-                    if (e != null) Add(e, s, lat >= 0 ? 1 : -1);
+                    if (e == null || (big && Mathf.Abs(lat) > e.width / 2 + 20f)) continue;   // no road of ours there (motorway)
+                    // real stops come in pairs across the road (10A / 10B, 20–40 m apart): keep both
+                    if (Add(e, s, lat >= 0 ? 1 : -1, big ? StopName(st.name) : null, big ? 12f : spacing)) RealStops++;
                 }
             foreach (var e in net.Edges)
             {
@@ -134,10 +141,64 @@ namespace SariDolmus
                 for (int side = 1; side >= (e.oneway ? 1 : -1); side -= 2)
                 {
                     float h = MatLib.Hash(e.id, side + 5, 3131);
-                    if (h > .6f) continue;
-                    Add(e, Mathf.Lerp(a, b, .3f + h * .6f), side);
+                    if (h > keep) continue;
+                    Add(e, Mathf.Lerp(a, b, .3f + h * .6f), side, null, spacing);
                 }
             }
+            if (big) BuildLine(net);
+        }
+
+        /// <summary>Tests: OSM bus stops placed.</summary>
+        public int RealStops;
+
+        /// <summary>
+        /// The dolmuş line on the whole-neighbourhood map: İTİMAT 4 (Çarşı – Tellidere – Huzurevi – Esentepe – Kurttepe,
+        /// docs/HARITA_OSM.md). From the south-east (Çarşı side) along Kasım Ener Caddesi, up 80. Yıl Caddesi through
+        /// the middle of the neighbourhood, north on 77174 / 77195 / 77114. Sokak to Turgut Özal Bulvarı, ending where
+        /// Kurttepe Caddesi leaves towards Kurttepe. Main roads preferred (RoadNet.LineRoute). Stops within 22 m of the
+        /// line (either carriageway) are its stops; passengers wait there half of the time (PickNear).
+        /// </summary>
+        public static readonly Vector2[] LineWaypoints =
+        {
+            new Vector2(700, -830), new Vector2(0, -900), new Vector2(-210, -330),
+            new Vector2(-400, -40), new Vector2(-320, 270), new Vector2(-455, 740), new Vector2(-60, 870),
+        };
+        public readonly List<Vector2> LinePts = new List<Vector2>();
+        public float LineLength;
+
+        void BuildLine(RoadNet net)
+        {
+            if (!net.LineRoute(LineWaypoints, 3f, LinePts)) { LinePts.Clear(); return; }
+            LineLength = 0; for (int i = 1; i < LinePts.Count; i++) LineLength += (LinePts[i] - LinePts[i - 1]).magnitude;
+            // both carriageways of a divided road: their stops are up to ~20 m from the line
+            foreach (var st in Stops) if (NearLine(LinePts, new Vector2(st.px, st.pz), 22f)) lineStops.Add(st);
+        }
+
+        static bool NearLine(List<Vector2> pts, Vector2 q, float r)
+        {
+            for (int i = 1; i < pts.Count; i++)
+            {
+                var a = pts[i - 1]; var d = pts[i] - a; float l2 = d.sqrMagnitude; if (l2 < 1e-4f) continue;
+                if ((a + d * Mathf.Clamp01(Vector2.Dot(q - a, d) / l2) - q).sqrMagnitude < r * r) return true;
+            }
+            return false;
+        }
+
+        /// <summary>OSM stop names are often stop codes in capitals ("ALPARSLAN TÜRKEŞ 10B"): Turkish title case.</summary>
+        static string StopName(string n)
+        {
+            if (string.IsNullOrEmpty(n)) return null;
+            bool upper = true; foreach (char ch in n) if (char.IsLetter(ch) && char.IsLower(ch)) { upper = false; break; }
+            if (!upper) return n;
+            var sb = new System.Text.StringBuilder(n.Length); bool start = true, digit = false;
+            foreach (char ch in n)
+            {
+                char c = ch;
+                if (!start && !digit && char.IsLetter(c)) c = c == 'I' ? 'ı' : c == 'İ' ? 'i' : char.ToLowerInvariant(c);   // "10B" stays
+                sb.Append(c);
+                start = !char.IsLetterOrDigit(ch); digit = char.IsDigit(ch) || (digit && char.IsLetter(ch));
+            }
+            return sb.ToString();
         }
 
         Vector2 RectPt(Vector2 b, float t)

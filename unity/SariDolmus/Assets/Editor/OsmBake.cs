@@ -13,6 +13,7 @@ namespace SariDolmus.EditorTools
     /// baked probes (indirect light, alley darkening). No 270 MB of mesh assets; the APV cells are a few MB.
     /// Re-run after changing the map file or OsmCity's output:
     ///   Unity.exe -batchmode -quit -force-d3d12 -projectPath unity/SariDolmus -executeMethod SariDolmus.EditorTools.OsmBake.Bake
+    ///   (Linux: -force-vulkan). Bakes the whole-neighbourhood map (Game.FullMapFile).
     /// </summary>
     public static class OsmBake
     {
@@ -49,7 +50,7 @@ namespace SariDolmus.EditorTools
             // 2) temporary city geometry from the same map file the game loads
             var root = new GameObject(TempName);
             var city = root.AddComponent<OsmCity>();
-            city.Build(MapData.Load(Game.OsmScene));
+            city.Build(MapData.Load(Game.FullMapFile));
             Object.DestroyImmediate(city);
             int renderers = 0;
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -76,14 +77,20 @@ namespace SariDolmus.EditorTools
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
-            // 3 m probe spacing: the real map is ~3x the grid city's area; keeps bake time and APV memory down
-            CityBake.SetupBakingSet(AssetDatabase.AssetPathToGUID(MapScene.Path), Gen, "Huzurevleri Baking Set", "OsmBakingSet.asset", 3f);
+            // probe spacing: 3 m on the 1 km map (~22 min, ~200 MB of cell data). The whole neighbourhood (0.7.3) is ~3.4x
+            // that area: 4.5 m keeps the probe count, the bake time and the APV memory about the same (APV bricks are
+            // 3D: 1.5x the spacing = 1/3.4 the probes). SD_APV_SPACING overrides.
+            float spacing = float.TryParse(System.Environment.GetEnvironmentVariable("SD_APV_SPACING"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sp) ? sp : 4.5f;
+            Debug.Log($"[SariDolmus] osm bake: map {Game.FullMapFile}, probe spacing {spacing} m");
+            CityBake.SetupBakingSet(AssetDatabase.AssetPathToGUID(MapScene.Path), Gen, "Huzurevleri Baking Set", "OsmBakingSet.asset", spacing);
 
             System.Threading.Timer watchdog = null;
             if (Application.isBatchMode)
                 watchdog = new System.Threading.Timer(_ => { System.Console.Error.WriteLine("[SariDolmus] bake watchdog: giving up"); System.Environment.Exit(4); },
-                    null, 50 * 60 * 1000, System.Threading.Timeout.Infinite);
+                    null, 120 * 60 * 1000, System.Threading.Timeout.Infinite);
+            var bakeClock = System.Diagnostics.Stopwatch.StartNew();
             bool ok = Lightmapping.Bake();
+            Debug.Log($"[SariDolmus] osm bake took {bakeClock.Elapsed.TotalMinutes:F1} min");
             watchdog?.Dispose();
             int apvFiles = 0;
             foreach (var g in AssetDatabase.FindAssets("t:TextAsset", new[] { "Assets/Scenes", Gen }))
