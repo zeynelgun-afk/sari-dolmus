@@ -30,6 +30,8 @@ namespace SariDolmus
         /// <summary>Two-wheeler only: how far the model leans into the corner (rad, + = right). Physics stays upright.</summary>
         public float Lean;
         public static bool ArcadeAssist;   // Y key: more grip, stronger ESC
+        /// <summary>Tyre friction coefficient of the last physics step (dry, wet, snow, shop tyres, arcade assist).</summary>
+        public float Mu { get; private set; } = .85f;
 
         // ---- shop upgrades (set by Shop.ApplyPerformance; 1/0 = factory) ----
         public float TorqueMul = 1f;       // ECU remap
@@ -90,6 +92,7 @@ namespace SariDolmus
             // speed-sensitive steering rate & range (heavy van: slower at speed)
             float speed = Mathf.Abs(V);
             float range = S.Bike ? BikeSteerRange(speed) : Mathf.Lerp(1f, .35f, Mathf.InverseLerp(5, 30, speed));
+            if (!S.Bike && !LegacySteer) range = Mathf.Min(range, VanSteerRange(speed));
             steerSmooth = Mathf.MoveTowards(steerSmooth, steerIn * range, dt * (steerIn == 0 ? (S.Bike ? 5f : 3.5f) : (S.Bike ? 3.4f : 2.2f)));
             Steer = steerSmooth * S.MaxSteerDeg * Mathf.Deg2Rad;
             ReadState();
@@ -105,6 +108,24 @@ namespace SariDolmus
             float aMax = ArcadeAssist ? 8.5f : 7.5f;
             return Mathf.Min(1f, Mathf.Atan(S.WheelBase * aMax / Mathf.Max(v * v, .01f)) / (S.MaxSteerDeg * Mathf.Deg2Rad));
         }
+
+        /// <summary>
+        /// Van steering at speed (2026-12-07, Zeynel: "otobüs çok fazla kayıyor"): a held arrow key turned the wheels
+        /// as far as the old speed curve allowed (50 km/h: ~25°, asking for ~20 m/s² of cornering; the tyres give
+        /// mu·g ≈ 8 m/s², less in rain and snow), so every keyboard corner saturated the front tyres and swung the rear
+        /// out. Now the lock is capped at the angle that asks for GripUse × mu·g (today's mu: wet, snow, shop tyres,
+        /// arcade assist): at walking pace still the full lock (radius test unchanged), at 50 km/h ~8.5° dry (radius ~30 m).
+        /// </summary>
+        float VanSteerRange(float v)
+        {
+            float aMax = GripUse * Mu * 9.81f;
+            return Mathf.Min(1f, Mathf.Atan(S.WheelBase * aMax / Mathf.Max(v * v, .01f)) / (S.MaxSteerDeg * Mathf.Deg2Rad));
+        }
+        /// <summary>Share of the tyres' lateral grip a full steering input asks for (van; tests: -sdGripUse). 0.8: at 0.9–1.05 the
+        /// tail still stepped out 10–20° at 50 km/h with the throttle held (AutoShotDrive, 2026-12-07).</summary>
+        public static float GripUse = .8f;
+        /// <summary>Tests (-sdSteerLegacy): the 0.8.1 steering, ESC and handbrake, for paired before/after runs.</summary>
+        public static bool LegacySteer;
 
         /// <summary>
         /// CVT scooter drive force (N at the rear wheel): constant power PowerW up to the traction cap MaxDriveForce,
@@ -197,6 +218,7 @@ namespace SariDolmus
             float snow = Atmosphere.Current != null ? Atmosphere.Current.snow : 0;
             // packed snow takes about twice the wet-road loss (stock tyres: −50 %; shop tyres L3: −30 %)
             float mu = ((ArcadeAssist ? 1.1f : .85f) + GripAdd) * (1 - WetLoss * wet) * (1 - Mathf.Min(.6f, WetLoss * 2f) * snow);
+            Mu = mu;
             float steerL = Steer, steerR = Steer;
             if (Mathf.Abs(Steer) > 1e-3f)   // Ackermann: inner wheel turns more
             {
@@ -219,7 +241,7 @@ namespace SariDolmus
                 float fz = Mathf.Max(load[i], 0);
                 float grip = mu * fz;
                 bool handbrake = hb && !front && !Locked && !S.Bike;
-                if (handbrake) grip *= .55f;
+                if (handbrake && LegacySteer) grip *= .55f;   // 0.8.1: a made-up rear grip cut for handbrake slides
 
                 // lateral: brush-like saturation on slip angle
                 // small floor on |vl| keeps standstill stable without killing low-speed steering
@@ -237,7 +259,24 @@ namespace SariDolmus
                 else if (Mathf.Abs(throttle) < .1f && Mathf.Abs(vl) < .5f) fx -= vl * fz * .5f;   // auto hold: the settling bounce used to leave the van creeping (e-JEST ~0.2 m/s)
                 fx -= vl * fz * RollRes * .05f;
                 if (S.Bike && !front && throttle < .1f && Mathf.Abs(vl) > 1f) fx -= Mathf.Sign(vl) * 45f;   // CVT engine braking
+                // traction control (the ESC's ASR, 2026-12-07): in a corner the drive force only gets what the rear tyre
+                // has left after the side force; before, the friction circle scaled both down and full throttle
+                // through a bend took the side grip away from the rear axle (power oversteer)
+                if (!front && !S.Bike && !LegacySteer && !handbrake && Mathf.Abs(vl) > 4f && fx * vl > 0)
+                {
+                    float room = Mathf.Sqrt(Mathf.Max(0, grip * grip - fy * fy)) * .9f;
+                    if (Mathf.Abs(fx) > room) fx = Mathf.Sign(fx) * room;
+                }
 
+                // handbrake (2026-12-07): a real one, no drift helper. The lever brakes the rear wheels (6000 N
+                // each); when that is more than the tyre can take the wheel locks and slides: sliding friction
+                // (0.8 × grip) against the tyre's own velocity, so the locked axle keeps almost no side grip while it
+                // skids and the rear comes round only if the van is already turning
+                if (handbrake && !LegacySteer && brake >= grip && (vl * vl + vt * vt) > .04f)
+                {
+                    float sv = Mathf.Sqrt(vl * vl + vt * vt), slideF = grip * .8f;
+                    fx = -vl / sv * slideF; fy = -vt / sv * slideF;
+                }
                 // friction circle
                 float mag = Mathf.Sqrt(fx * fx + fy * fy);
                 if (mag > grip && mag > 1e-3f) { fx *= grip / mag; fy *= grip / mag; }
@@ -264,8 +303,25 @@ namespace SariDolmus
                 float want = Mathf.Clamp(wanted, -lim, lim);
                 rb.AddTorque(upV * (want - yawRate) * rb.inertiaTensor.y * 8f, ForceMode.Force);
             }
-            else if (!hb && Mathf.Abs(vLong) > 4 && Mathf.Abs(err) > .25f)
-                rb.AddTorque(-upV * err * rb.mass * escGain, ForceMode.Force);
+            else if (LegacySteer)
+            {
+                if (!hb && Mathf.Abs(vLong) > 4 && Mathf.Abs(err) > .25f) rb.AddTorque(-upV * err * rb.mass * escGain, ForceMode.Force);
+            }
+            else if (!Locked && Mathf.Abs(vLong) > 4)
+            {   // ESC (2026-12-07): the yaw the tyres can actually carry is at most mu·g / v; past a small dead band the
+                // excess yaw is damped (time constant ~0.2 s, arcade ~0.12 s) with at most the yaw moment that braking
+                // single wheels gives (≈ ¼ of mu·m·g at half the track). The old one (mass × 1.2 per rad/s, ~0.1 rad/s²)
+                // was too weak to notice. It stays on with the handbrake, as a real ESC does.
+                float cap = Mu * 9.81f / Mathf.Abs(vLong);
+                float target = Mathf.Clamp(wanted, -cap, cap), e = yawRate - target;
+                float dead = .04f;
+                if (Mathf.Abs(e) > dead)
+                {
+                    float iy = rb.inertiaTensor.y, k = ArcadeAssist ? 8f : 5f;
+                    float tq = Mathf.Clamp((Mathf.Abs(e) - dead) * iy * k, 0, .25f * Mu * rb.mass * 9.81f * S.Track * .5f);
+                    rb.AddTorque(-upV * Mathf.Sign(e) * tq, ForceMode.Force);
+                }
+            }
 
             Slide = Mathf.Lerp(Slide, Mathf.Clamp01((maxRearLat - 1.2f) / 3f), dt * 8f);
             Braking = brakeIn > 0 || hb;
@@ -282,6 +338,17 @@ namespace SariDolmus
         }
 
         public float YawRate => rb ? Vector3.Dot(rb.angularVelocity, transform.up) : 0;
+
+        /// <summary>Tests: rolling straight ahead at v m/s right away (gear picked for that speed).</summary>
+        public void TestLaunch(float v)
+        {
+            rb.linearVelocity = transform.forward * v;
+            if (S.Bike || S.Gears == null) return;
+            float wheelRpm = v / S.WheelR * 60f / (2 * Mathf.PI);
+            Gear = S.Gears.Length;
+            for (int g = 1; g <= S.Gears.Length; g++) if (wheelRpm * S.Gears[g - 1] * S.FinalDrive < S.UpRpm * .9f) { Gear = g; break; }
+            Rpm = wheelRpm * S.Gears[Gear - 1] * S.FinalDrive; shiftTimer = 0;
+        }
 
         static float Tanh(float x) { float e = Mathf.Exp(2 * x); return (e - 1) / (e + 1); }
 

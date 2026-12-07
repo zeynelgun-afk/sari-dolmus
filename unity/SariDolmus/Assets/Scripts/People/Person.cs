@@ -147,6 +147,11 @@ namespace SariDolmus
 
         void OnDestroyModel() { if (modelOn) ModelsShown--; }
 
+        /// <summary>Tests: what is drawn ("prim" or the model mesh name) and the primitive right / left arm's pitch.</summary>
+        public string TestPose => modelOn && modelF != null ? modelF.sharedMesh.name : "prim";
+        public float TestArmR => arms[1] != null ? Mathf.DeltaAngle(0, arms[1].localEulerAngles.x) : 0;
+        public float TestArmL => arms[0] != null ? Mathf.DeltaAngle(0, arms[0].localEulerAngles.x) : 0;
+
         /// <summary>Far from the camera (no Animate / StandStill calls there): show the primitive figure again.</summary>
         public void ModelOff() { if (modelOn) ShowModel(false); }
 
@@ -504,12 +509,19 @@ namespace SariDolmus
             if (!on && umbrella != null) { Destroy(umbrella); umbrella = null; }
         }
 
-        /// <summary>Walk towards (tx,tz). Returns true on arrival.</summary>
+        bool arrived;
+        /// <summary>The last WalkTo reached its target (standing there).</summary>
+        public bool Arrived => arrived;
+
+        /// <summary>Walk towards (tx,tz). Returns true on arrival. The arrival frame keeps the walking pose: a caller
+        /// that goes straight on to its next waypoint walks on without a one-frame flash of the standing pose (arms
+        /// snapping down and back); one that stays calls again and stands from the next frame.</summary>
         public bool WalkTo(float tx, float tz, float dt, float speed = 1.6f)
         {
             var p = transform.position;
             float dx = tx - p.x, dz = tz - p.z, d = Mathf.Sqrt(dx * dx + dz * dz);
-            if (d < .12f) { StandStill(); return true; }
+            if (d < .12f) { if (arrived) StandStill(); arrived = true; return true; }
+            arrived = false;
             float s = Mathf.Min(d, speed * dt);
             p.x += dx / d * s; p.z += dz / d * s;
             WalkObstacles.PushOut(ref p.x, ref p.z, dx / d, dz / d);   // slide around parked and traffic cars instead of through them

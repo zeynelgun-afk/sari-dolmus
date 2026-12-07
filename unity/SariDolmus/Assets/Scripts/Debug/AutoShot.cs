@@ -84,6 +84,19 @@ namespace SariDolmus
                 Quit(); yield break;
             }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSignalShots") >= 0) { game.StartGame(); yield return Wait(1f); yield return SignalShots(game); Quit(); yield break; }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSteerTest") >= 0) { game.StartGame(); yield return Wait(1f); yield return SteerTest(game); Quit(); yield break; }   // AutoShotDrive.cs
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdBoardShots") >= 0)
+            {   // boarding frame by frame (AutoShotBoard.cs), real map, then quit
+                if (!Game.Osm)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(Game.OsmScene);
+                    yield return null;
+                    while ((game = FindAnyObjectByType<Game>()) == null || !Game.Osm) yield return null;
+                    yield return Wait(1f);
+                }
+                yield return BoardShots(game);
+                Quit(); yield break;
+            }
             yield return IntroShots();   // the game's opening (never at boot in tests): a few frames drawn over the start screen
             if (Game.Courier) { yield return CourierRun(game); Quit(); yield break; }   // kurye mode (-sdMode Kurye): AutoShotCourier.cs
             yield return UiShots(game);   // start screen, pages, small window, the ignition key; ends driving (IMGUI only in players)

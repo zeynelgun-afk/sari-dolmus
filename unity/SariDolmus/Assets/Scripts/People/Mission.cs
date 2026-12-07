@@ -69,7 +69,7 @@ namespace SariDolmus
 
         public void Build(BusController b)
         {
-            bus = b;
+            bus = b; CrowdPts.Clear();
             float B = City.B;
             if (Game.Osm) OsmStops();
             else
@@ -292,12 +292,12 @@ namespace SariDolmus
         /// Next pickup: 60 % a blue "D" stop, 40 % a passenger hailing the dolmuş with a raised arm anywhere on the
         /// kerb (that is how dolmuş work outside the centre).
         /// </summary>
-        void NewPickup()
+        void NewPickup(int force = -1)
         {
             Stop s;
             if (Game.Osm) s = PickNear(new Vector2(bus.X, bus.Z), PickupMin, PickupMax, Target);   // the next fare is nearby
             else do s = PickStop(); while (s == Target);
-            Hailing = R() < .4f;
+            Hailing = force >= 0 ? force == 1 : R() < .4f;
             if (Hailing)
             {
                 // same kerb side as the chosen stop, shifted along the block edge away from the sign
@@ -412,6 +412,25 @@ namespace SariDolmus
             SetTargetFx();
         }
 
+        /// <summary>Tests: replace the current fare with a new pickup, a hailing passenger or a group at a stop.</summary>
+        public void TestNewPickup(bool hailing)
+        {
+            foreach (var g in waiting) if (g) Destroy(g.gameObject);
+            NewPickup(hailing ? 1 : 0);
+        }
+
+        /// <summary>Tests: the sequence phase ("None/board", "Move/drop"…).</summary>
+        public string TestPhase => phase + (boarding ? "/board" : "/drop");
+
+        /// <summary>Tests: everyone around the stop with a role (wait, q&lt;i&gt; = queue, leave = alighted, walking away).</summary>
+        public void TestPeople(List<(Person p, string role)> into)
+        {
+            into.Clear();
+            foreach (var g in waiting) if (g && !queue.Contains(g)) into.Add((g, "wait"));
+            if (boarding) for (int i = 0; i < queue.Count; i++) { var g = queue[i]; if (g && g.gameObject.activeSelf) into.Add((g, "q" + i)); }   // alighting riders are the leavers
+            foreach (var l in leavers) if (l.p) into.Add((l.p, "leave"));
+        }
+
         /// <summary>Share of drop stops where people are waiting too (they board after the riders got off).</summary>
         public const float BothChance = .6f;
 
@@ -497,16 +516,79 @@ namespace SariDolmus
         void StartSeq(bool board, bool farSide)
         {
             doorOpen = true; phase = Phase.Open; boarding = board; far = farSide; seqT = 0; seqN = 0; queue.Clear();
-            if (board)
-            {
-                for (int i = 0; i < waiting.Count && i < Cap - Aboard; i++)
-                {
-                    var g = waiting[i]; g.atDoorQueue = false;
-                    g.waypoints = farSide ? Around().ToArray() : null;
-                    queue.Add(g);
-                }
-            }
+            if (board) FillQueue();
             else for (int k = 0; k < Fare; k++) { var g = Person.Create(transform); g.gameObject.SetActive(false); queue.Add(g); }
+        }
+
+        /// <summary>The waiting people line up at the door, the one nearest to it first (in the order they stood along
+        /// the kerb, the far end of the line walked through the others to the head of the queue).</summary>
+        void FillQueue()
+        {
+            for (int i = 0; i < waiting.Count && i < Cap - Aboard; i++)
+            {
+                var g = waiting[i]; g.atDoorQueue = false;
+                g.waypoints = far ? Around().ToArray() : null;
+                queue.Add(g);
+            }
+            var door = far ? Around()[0] : DoorPt(1.55f);
+            queue.Sort((a, b) => DistSq(a, door).CompareTo(DistSq(b, door)));
+        }
+
+        static float DistSq(Person p, Vector2 q) { var t = p.transform.position; return (t.x - q.x) * (t.x - q.x) + (t.z - q.y) * (t.z - q.y); }
+
+        // ---- personal space (2026-12-07, Zeynel: "yolcular birbirlerinin içinden geçiyor") ----
+        // The people of the current stop (waiting, queueing, alighting) keep a person's width apart: after everyone
+        // moved, overlapping pairs are pushed apart (one pass a frame; standing people give way less than walking
+        // ones, the one stepping into the door not at all), with a small sideways part so two people meeting head-on
+        // slide past each other instead of stalling. Walkers on the sidewalk step round them (Pedestrians.Sidestep).
+        public const float PersonalSpace = .55f;
+        readonly List<Person> crowd = new List<Person>();
+        readonly List<float> crowdW = new List<float>();
+        /// <summary>Positions of the current stop's people (this frame) and a circle around them, for the walkers.</summary>
+        public static readonly List<Vector2> CrowdPts = new List<Vector2>();
+        public static Vector2 CrowdCentre; public static float CrowdR;
+
+        void Separate()
+        {
+            crowd.Clear(); crowdW.Clear(); CrowdPts.Clear();
+            foreach (var g in waiting) if (g && g.gameObject.activeInHierarchy && !(boarding && phase != Phase.None && queue.Contains(g))) { crowd.Add(g); crowdW.Add(.25f); }
+            if (boarding && phase != Phase.None)
+                for (int i = 0; i < queue.Count; i++)
+                {
+                    var g = queue[i]; if (!g || !g.gameObject.activeInHierarchy) continue;
+                    crowd.Add(g); crowdW.Add(i == 0 && g.atDoorQueue ? 0f : g.Arrived ? .25f : 1f);
+                }
+            foreach (var l in leavers) if (l.p) { crowd.Add(l.p); crowdW.Add(1f); }
+            int n = crowd.Count; if (n == 0) return;
+            float P = PersonalSpace, P2 = P * P;
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    float wi = crowdW[i], wj = crowdW[j]; if (wi + wj <= 0) continue;
+                    var a = crowd[i].transform.position; var b = crowd[j].transform.position;
+                    float dx = a.x - b.x, dz = a.z - b.z, d2 = dx * dx + dz * dz;
+                    if (d2 >= P2) continue;
+                    float d = Mathf.Sqrt(d2);
+                    if (d < 1e-4f) { dx = 1; dz = 0; d = 1; }
+                    float nx = dx / d, nz = dz / d, s = crowd[i].Id < crowd[j].Id ? .5f : -.5f;
+                    float ux = nx - nz * s, uz = nz + nx * s, ul = Mathf.Sqrt(ux * ux + uz * uz);
+                    ux /= ul; uz /= ul;
+                    float push = (P - Mathf.Min(d, P)), ki = wi / (wi + wj), kj = wj / (wi + wj);
+                    a.x += ux * push * ki; a.z += uz * push * ki; b.x -= ux * push * kj; b.z -= uz * push * kj;
+                    crowd[i].transform.position = a; crowd[j].transform.position = b;
+                }
+            float cx = 0, cz = 0;
+            for (int i = 0; i < n; i++) { var q = crowd[i].transform.position; CrowdPts.Add(new Vector2(q.x, q.z)); cx += q.x; cz += q.z; }
+            CrowdCentre = new Vector2(cx / n, cz / n); CrowdR = 0;
+            for (int i = 0; i < n; i++) CrowdR = Mathf.Max(CrowdR, (CrowdPts[i] - CrowdCentre).magnitude);
+        }
+
+        /// <summary>No alighting rider within 1.3 m of the queue's head spot: the boarding may start.</summary>
+        bool DoorClear()
+        {
+            var q = DoorPt(1.55f);
+            foreach (var l in leavers) { var t = l.p.transform.position; if ((t.x - q.x) * (t.x - q.x) + (t.z - q.y) * (t.z - q.y) < 1.3f * 1.3f) return false; }
+            return true;
         }
 
         public void Tick(float dt, bool running)
@@ -571,6 +653,7 @@ namespace SariDolmus
                 UpdSeq(dt);
             }
             bus.Locked = phase != Phase.None;
+            Separate();
 
             doorT = Mathf.Clamp01(doorT + (doorOpen ? 1 : -1) * dt * 1.4f);
             bus.model.SetDoor(doorT);
@@ -684,25 +767,26 @@ namespace SariDolmus
                         g.transform.position = new Vector3(ip.x, .32f, ip.y);
                         var path = new List<Vector2> { op };
                         if (far) { var a = Around(); a.Reverse(); path.AddRange(a); }
-                        path.Add(new Vector2(s.sx - s.fx * .8f + s.fz * tg * .6f, s.sz - s.fz * .8f - s.fx * tg * .6f));
-                        path.Add(new Vector2(s.sx - s.fx * 2.2f + s.fz * tg * 12, s.sz - s.fz * 2.2f - s.fx * tg * 12));
+                        // away along the kerb in front of the waiting line (it stands 0.5 m behind the sign, the
+                        // kerb is 1.4 m in front of it), then back onto the sidewalk past the shelter. Before
+                        // 2026-12-07 the riders walked straight through the people waiting at the sign.
+                        var T = new Vector2(s.fz, -s.fx); var F = new Vector2(s.fx, s.fz); var S0 = new Vector2(s.sx, s.sz);
+                        float a1 = Vector2.Dot(path[path.Count - 1] - S0, T) + tg * 1.3f;
+                        path.Add(S0 + T * a1 + F * .75f);
+                        path.Add(S0 + T * (tg * Mathf.Max(7f, Mathf.Abs(a1) + 2f)) + F * .75f);
+                        path.Add(S0 + T * (tg * 12f) - F * 2.2f);
                         leavers.Add((g, path, 0));
                         Aboard--;
                     }
-                    else if (seqN >= queue.Count && seqT > .9f * seqN + .8f)
+                    else if (seqN >= queue.Count && seqT > .9f * seqN + .8f && (!Both || waiting.Count == 0 || DoorClear()))
                     {
                         if (Both && waiting.Count > 0)
-                        {   // riders off: now the waiting people get on through the open door
+                        {   // riders off (and out of the doorway): now the waiting people get on through the open door
                             offHere = queue.Count;
                             FinishDrop();
                             boarding = true; BoardingAfterDrop = true; Pickup = true;
                             seqT = 0; seqN = 0; queue.Clear();
-                            for (int i = 0; i < waiting.Count && i < Cap - Aboard; i++)
-                            {
-                                var g = waiting[i]; g.atDoorQueue = false;
-                                g.waypoints = far ? Around().ToArray() : null;
-                                queue.Add(g);
-                            }
+                            FillQueue();
                             if (!greeted) { greeted = true; var dd = DoorPt(1.5f); Voice.Play(Game.Osm && Voice.Has("selamadana") ? "selamadana" : "selam", new Vector3(dd.x, 1.6f, dd.y)); }
                         }
                         else phase = Phase.Close;

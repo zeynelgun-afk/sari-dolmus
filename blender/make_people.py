@@ -54,9 +54,13 @@ def bake(name, file, walk, idle, roles):
     sc = bpy.context.scene
     arm.animation_data_create()
 
-    def pose_mesh(action, frame):
+    def pose_mesh(action, frame, fix=None):
         arm.animation_data.action = action
         sc.frame_set(int(round(frame)), subframe=frame - int(round(frame)))
+        if fix:   # edit the evaluated pose: drop the action (the pose stays) and adjust bones
+            arm.animation_data.action = None
+            fix()
+            bpy.context.view_layer.update()
         dg = bpy.context.evaluated_depsgraph_get()
         parts = []
         for o in meshes:
@@ -88,8 +92,27 @@ def bake(name, file, walk, idle, roles):
         o = bpy.data.objects.new(oname, me); sc.collection.objects.link(o)
         return o
 
+    def mirror_left_arm():
+        # Quaternius "Female_Idle" holds the right arm straight out in front for the whole clip (a gesture, not a
+        # rest): in the game a waiting woman stood pointing at the street and, stepping up in the boarding queue,
+        # looked like she raised and lowered her arm every step (2026-12-07). The right arm takes the left arm's
+        # relaxed pose mirrored across the body (armature space, corrected by the rest poses: the rig's L/R chains
+        # are not exact mirrors).
+        S = Matrix.Diagonal((-1, 1, 1, 1))
+        chain = ["Shoulder", "UpperArm", "LowerArm", "Palm", "MiddleHand", "Fingers", "Thumb1", "Thumb2"]
+        for b in chain:   # parents first
+            l, r = arm.pose.bones.get(b + ".L"), arm.pose.bones.get(b + ".R")
+            if l is None or r is None:
+                continue
+            c = (S @ l.bone.matrix_local @ S).inverted() @ r.bone.matrix_local
+            r.matrix = S @ l.matrix @ S @ c
+            bpy.context.view_layer.update()
+
     # normalise: 1.75 m tall, feet on the ground, facing +y (glTF characters face -y after import)
-    ip = pose_mesh(acts[idle], acts[idle].frame_range[0])
+    ip = pose_mesh(acts[idle], acts[idle].frame_range[0], mirror_left_arm if idle == "Female_Idle" else None)
+    hands = [arm.matrix_world @ arm.pose.bones[h].head for h in ("MiddleHand.L", "MiddleHand.R") if h in arm.pose.bones]
+    if len(hands) == 2:
+        print(f"[make_people] {name} idle hands L ({hands[0].x:.2f}, {hands[0].y:.2f}, {hands[0].z:.2f}) R ({hands[1].x:.2f}, {hands[1].y:.2f}, {hands[1].z:.2f})")
     lo = min(v.co.z for me, _ in ip for v in me.vertices); hi = max(v.co.z for me, _ in ip for v in me.vertices)
     s = 1.75 / (hi - lo)
     xf = Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Scale(s, 4) @ Matrix.Translation((0, 0, -lo))

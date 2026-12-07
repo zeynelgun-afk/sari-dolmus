@@ -90,7 +90,7 @@ namespace SariDolmus
                 int side = Random.value < .5f ? 1 : -1; float s = Random.Range(5f, e.len - 5f);
                 var p = SidewalkPoint(e, side, s, out var t);
                 if (OsmCity.Current != null && (OsmCity.Current.InsideBuildingPad(p, .3f) || OsmCity.Current.WalkBlocked(e, side, s))) continue;
-                w.edge = e.id; w.side = side; w.s = s; w.dir = Random.value < .5f ? 1 : -1; w.state = 0;
+                w.edge = e.id; w.side = side; w.s = s; w.dir = Random.value < .5f ? 1 : -1; w.state = 0; w.off = 0;
                 w.p.transform.SetPositionAndRotation(new Vector3(p.x, .2f, p.y), Quaternion.Euler(0, Mathf.Atan2(t.x, t.y) * Mathf.Rad2Deg, 0));
                 BubbleMoves++;
                 return;
@@ -122,11 +122,95 @@ namespace SariDolmus
                 var p = SidewalkPoint(e, w.side, w.s, out var t);
                 if (FarCull.CanSkipWalker(p.x, p.y, w.p.Id)) continue;   // far or fully fogged: the transform may wait (FarCull)
                 if (w.dir < 0) t = -t;
+                if ((w.off != 0 || Mission.CrowdPts.Count > 0) && !SidestepOff) p = Sidestep(w, p, t, dt);
                 w.p.transform.SetPositionAndRotation(new Vector3(p.x, .2f, p.y), Quaternion.Euler(0, Mathf.Atan2(t.x, t.y) * Mathf.Rad2Deg, 0));
                 if ((p.x - cam.x) * (p.x - cam.x) + (p.y - cam.z) * (p.y - cam.z) < 70f * 70f) w.p.Animate(dt, 4.6f * w.sp);
                 else w.p.ModelOff();   // moved away (bubble, camera jump): back to the light figure
             }
         }
+
+        /// <summary>
+        /// Walking past the people at the dolmuş stop (Mission.CrowdPts: waiting, queueing, alighting): the walker
+        /// eases sideways off its sidewalk line so it passes everyone within 1.8 m ahead at least 0.6 m apart (to the
+        /// side it is already on), at most 1.3 m off the line; when that is not enough (a queue across the
+        /// sidewalk) it turns round. Only near the stop; 2026-12-07, walkers went straight through the waiting line.
+        /// </summary>
+        Vector2 Sidestep(Walker w, Vector2 p, Vector2 t, float dt)
+        {
+            const float Clear = .6f, MaxSide = 1.3f;
+            var n = new Vector2(t.y, -t.x);   // right of the walking direction
+            float want = 0;
+            var pts = Mission.CrowdPts;
+            float reach = Mission.CrowdR + 3f;
+            if (pts.Count > 0 && (p - Mission.CrowdCentre).sqrMagnitude < reach * reach)
+            {
+                // people beside or up to 1.8 m ahead block the lateral band [l − Clear, l + Clear]; the walker takes
+                // the free lateral spot (its line, where it is now, or a band edge) closest to where it is now
+                bool any = false;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    var rel = pts[i] - p; float a = Vector2.Dot(rel, t);
+                    if (a > -.6f && a < 1.8f) { any = true; break; }
+                }
+                if (any)
+                {
+                    float best = float.MaxValue; want = float.NaN;
+                    for (int c = -2; c < pts.Count * 2; c++)
+                    {
+                        float cand;
+                        if (c == -2) cand = 0; else if (c == -1) cand = w.off;
+                        else
+                        {
+                            var rel = pts[c >> 1] - p; float a = Vector2.Dot(rel, t);
+                            if (a <= -.6f || a >= 1.8f) continue;
+                            cand = Vector2.Dot(rel, n) + ((c & 1) == 0 ? -Clear - .01f : Clear + .01f);
+                        }
+                        if (Mathf.Abs(cand) > MaxSide) continue;
+                        bool free = true;
+                        for (int i = 0; i < pts.Count && free; i++)
+                        {
+                            var rel = pts[i] - p; float a = Vector2.Dot(rel, t);
+                            if (a > -.6f && a < 1.8f && Mathf.Abs(Vector2.Dot(rel, n) - cand) < Clear) free = false;
+                        }
+                        float cost = Mathf.Abs(cand - w.off) + Mathf.Abs(cand) * .1f;
+                        if (free && cost < best) { best = cost; want = cand; }
+                    }
+                    if (float.IsNaN(want))
+                    {   // no way past (a queue across the sidewalk): turn round; n flips with the direction
+                        float keep = w.off; w.dir = -w.dir; w.off = -keep; SidestepTurns++;
+                        return p + n * keep;
+                    }
+                }
+            }
+            w.off = Mathf.MoveTowards(w.off, want, dt * 1.5f);
+            return p + n * w.off;
+        }
+
+        /// <summary>Tests: the walker nearest to p goes onto p's sidewalk, `back` metres before it, walking through
+        /// p (dir +1 along the street, −1 against it).</summary>
+        Walker lastSent;
+        public Person TestWalkThrough(Vector2 p, float back, int dir)
+        {
+            var net = RoadNet.Current; if (net == null || walkers.Count == 0) return null;
+            var e = net.Nearest(p, out var s, out var lat); if (e == null) return null;
+            Walker best = null; float bd = float.MaxValue;
+            foreach (var w in walkers)
+            {
+                if (w.state == 2 || w == lastSent) continue;
+                var q = w.p.transform.position; float d = (new Vector2(q.x, q.z) - p).sqrMagnitude;
+                if (d < bd && d > 25f) { bd = d; best = w; }
+            }
+            if (best == null) return null;
+            best.edge = e.id; best.side = lat >= 0 ? 1 : -1; best.dir = dir; best.s = Mathf.Clamp(s - dir * back, 1f, e.len - 1f); best.state = 0; best.off = 0;
+            var sp = SidewalkPoint(e, best.side, best.s, out _);
+            best.p.transform.position = new Vector3(sp.x, .2f, sp.y);
+            lastSent = best;   // a second call picks another walker
+            return best.p;
+        }
+        /// <summary>Tests (-sdNoSidestep): walkers go through the stop's people as before 2026-12-07.</summary>
+        public static bool SidestepOff;
+        /// <summary>Tests: walkers that turned round in front of the stop's people.</summary>
+        public static int SidestepTurns;
 
         /// <summary>At the end of the sidewalk: round the corner onto the next street (same side), or cross it.</summary>
         void NextStreet(Walker w, RoadNet net, int nodeId)

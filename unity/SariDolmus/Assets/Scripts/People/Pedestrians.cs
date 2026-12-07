@@ -17,6 +17,7 @@ namespace SariDolmus
             public int state;            // 0 loop, 1 waiting at corner, 2 crossing
             public Vector2 target; public int nbi, nbj; public float targetT, wait; public int crossAxis, sa, sb;
             public int lastCorner = -1;
+            public float off;            // sideways step round the people at the dolmuş stop (Pedestrians.Osm Sidestep)
         }
 
         public static readonly List<Vector2> Crossing = new List<Vector2>();
