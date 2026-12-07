@@ -23,8 +23,13 @@ $jobs = @(
     @{ script = "make_van.py";    args = @("--kind", "pickup", "--out", (Join-Path $models "Pickup.fbx")) },
     @{ script = "make_trees.py";  args = @("--outdir", $models) },
     @{ script = "make_building_kit.py"; args = @("--out", (Join-Path $models "BuildingKit.fbx")) },
-    @{ script = "make_street_kit.py";   args = @("--out", (Join-Path $models "StreetKit.fbx")) }
+    @{ script = "make_street_kit.py";   args = @("--out", (Join-Path $models "StreetKit.fbx")) },
+    @{ script = "make_mosque.py";       args = @("--out", (Join-Path $models "Mosque.fbx")) },
+    @{ script = "make_park_kit.py";     args = @("--out", (Join-Path $models "ParkKit.fbx")) },
+    @{ script = "make_garden_kit.py";   args = @("--out", (Join-Path $models "GardenKit.fbx")) }
 )
+# The mosques' placements (Resources/Map/HuzurevleriTamCamiler.json) come from blender/mosque_layout.py through
+# tools/osm_mosques.py: run that too when the mosque part sizes change.
 # make_driver_arms.py (DriverArms.fbx) and make_people.py (People.fbx) are not in this list: they read CC0 source models
 # from assets-staging/ (not in git).
 foreach ($j in $jobs) {

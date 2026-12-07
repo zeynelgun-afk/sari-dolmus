@@ -204,6 +204,7 @@ namespace SariDolmus
             mission = new GameObject("Mission").AddComponent<Mission>();
             mission.transform.SetParent(transform, false);
             mission.Build(bus);
+            if (Osm) osmCity.BuildExtras(mission);   // playgrounds, pitches, front-garden walls: after the stops (shelters, kiosks)
             if (Osm) osmCity.BuildParking(new Vector2(bus.X, bus.Z));   // after the stops: their kerbs stay free
 
             pedestrians = new GameObject("Pedestrians").AddComponent<Pedestrians>();

@@ -196,6 +196,36 @@ namespace SariDolmus
             // 40 m further along the start street: the start view itself has the chase camera inside a tree crown
             var s2 = list[0]; s2.name = "street2"; s2.pos = sp + new Vector2(Mathf.Sin(sh), Mathf.Cos(sh)) * 40f; list.Insert(1, s2);
             var rv = s2; rv.name = "rain"; rv.rain = true; list.Add(rv);
+            // the extras (OsmExtras.cs): the mosque nearest the start, the biggest playground, the side street with the
+            // most front-garden walls near the start; each seen from 25 m back along its street
+            PerfView Along(string name, Vector2 target, float back)
+            {
+                var e = net.Nearest(target, out float s, out _);
+                var p = RoadNet.PointAt(e, Mathf.Clamp(s - back, 1f, e.len - 1f), out var t);
+                if (s - back < 1f) { p = RoadNet.PointAt(e, Mathf.Clamp(s + back, 1f, e.len - 1f), out t); t = -t; }
+                Log($"perf view {name}: '{e.name}' near {target.x:F0},{target.y:F0}");
+                return new PerfView { name = name, pos = p + RoadNet.Right(t) * e.DriveLane, heading = Mathf.Atan2(t.x, t.y), mode = CameraRig.Chase, yaw = 0, el = .45f, zoom = 1f };
+            }
+            if (oc.MosqueInfo.Count > 0)
+            {
+                var best = oc.MosqueInfo[0];
+                foreach (var mi in oc.MosqueInfo) if ((mi.centre - sp).sqrMagnitude < (best.centre - sp).sqrMagnitude) best = mi;
+                list.Add(Along("mosque", new Vector2(best.door.x + best.fwd.x * 10f, best.door.z + best.fwd.z * 10f), 30f));
+            }
+            int bigPg = -1; float bigA = 0;
+            for (int i = 0; i < oc.ParkInfo.Count; i++) if (oc.ParkInfo[i].kind == "playground" && oc.ParkInfo[i].hu * oc.ParkInfo[i].hv > bigA) { bigA = oc.ParkInfo[i].hu * oc.ParkInfo[i].hv; bigPg = i; }
+            if (bigPg >= 0) list.Add(Along("park", oc.ParkInfo[bigPg].c, 25f));
+            if (oc.GardenInfo.Count > 0)
+            {   // the garden piece with the most other pieces within 50 m, among those within 600 m of the start
+                int bestG = -1, bestN = -1;
+                for (int i = 0; i < oc.GardenInfo.Count; i += 3)
+                {
+                    var gi = oc.GardenInfo[i]; var m = (gi.a + gi.b) / 2; if ((m - sp).magnitude > 600f) continue;
+                    int n = 0; foreach (var h in oc.GardenInfo) if (((h.a + h.b) / 2 - m).sqrMagnitude < 2500f) n++;
+                    if (n > bestN) { bestN = n; bestG = i; }
+                }
+                if (bestG >= 0) { var g = oc.GardenInfo[bestG]; list.Add(Along("garden", (g.a + g.b) / 2 + g.n * 6f, 25f)); }
+            }
             return list;
         }
 
@@ -268,6 +298,21 @@ namespace SariDolmus
                 Gpu("building kit off only", () => LazyCells.KitOff = true, () => LazyCells.KitOff = false, 3f);
                 Gpu("people models off", () => Person.ModelsOff = true, () => Person.ModelsOff = false, 1f);
                 Cpu("people models off, running", () => Person.ModelsOff = true, () => Person.ModelsOff = false, 1f);
+            }
+            var ocx = game.osmCity;
+            if (ocx != null && (ocx.MosqueRoot != null || ocx.ParkRoot != null || ocx.GardenRoot != null))
+            {   // the extras (OsmExtras.cs) off: their roots hidden (meshes, ground, mosque hall; colliders stay)
+                var roots = new List<GameObject>();
+                void Root(string label, GameObject r)
+                {
+                    if (r == null) return;
+                    roots.Add(r);
+                    Gpu(label, () => r.SetActive(false), () => r.SetActive(true), 1f);
+                    Cpu(label + ", running", () => r.SetActive(false), () => r.SetActive(true), 1f);
+                }
+                Root("GARDEN OFF", ocx.GardenRoot); Root("PARK OFF", ocx.ParkRoot); Root("MOSQUE OFF", ocx.MosqueRoot);
+                Gpu("EXTRAS OFF (garden, park, mosque)", () => { foreach (var r in roots) r.SetActive(false); }, () => { foreach (var r in roots) r.SetActive(true); }, 1f);
+                Cpu("EXTRAS OFF (garden, park, mosque), running", () => { foreach (var r in roots) r.SetActive(false); }, () => { foreach (var r in roots) r.SetActive(true); }, 1f);
             }
             if (LazyCells.Instance != null)
             {   // whole-neighbourhood map: every detail cell built (as without LazyCells) vs only those near the camera

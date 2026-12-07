@@ -80,7 +80,7 @@ namespace SariDolmus.EditorTools
     public class ModelImportRules : AssetPostprocessor
     {
         // bump when the rules change: Unity then reimports the models with them (2: opaque alpha-clipped foliage)
-        public override uint GetVersion() => 5;
+        public override uint GetVersion() => 6;
 
         void OnPreprocessModel()
         {
@@ -94,9 +94,11 @@ namespace SariDolmus.EditorTools
             // the driver's arms are skinned: keep the skeleton as plain transforms (DriverArms.cs bends them by IK)
             if (assetPath.Contains("DriverArms")) { mi.animationType = ModelImporterAnimationType.Generic; mi.optimizeGameObjects = false; mi.importAnimation = false; }
             // vehicles stay readable: OsmCity merges parked cars into a few combined meshes (CombineMeshes needs CPU data);
-            // so do the Blender kits (5: building and street parts merged per 60 m cell, World/BuildingKit.cs)
+            // so do the Blender kits (5: building and street parts merged per 60 m cell, World/BuildingKit.cs; 6: mosques,
+            // parks, front gardens, World/OsmExtras.cs)
             string file = System.IO.Path.GetFileNameWithoutExtension(assetPath);
-            mi.isReadable = file == "Car" || file == "Van" || file == "Pickup" || file == "BuildingKit" || file == "StreetKit";
+            mi.isReadable = file == "Car" || file == "Van" || file == "Pickup" || file == "BuildingKit" || file == "StreetKit"
+                            || file == "Mosque" || file == "ParkKit" || file == "GardenKit";
             mi.meshCompression = ModelImporterMeshCompression.Off;
             mi.importNormals = ModelImporterNormals.Import;
         }

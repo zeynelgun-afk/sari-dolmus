@@ -32,7 +32,9 @@ namespace SariDolmus
         /// <summary>Tests: A/B, the kit off everywhere (every cell shows its far band).</summary>
         public static bool KitOff;
         /// <summary>Kit radius (m) now: QualityMenu's per level, 0 = never.</summary>
-        public static float NearRadius => KitOff ? 0f : QualityMenu.KitRadius;
+        public static float NearRadius => ForceNear ? 1e6f : KitOff ? 0f : QualityMenu.KitRadius;
+        /// <summary>Tests (-sdSweepKit): every cell in its near band; Only: build only the cells whose centre is in this rect.</summary>
+        public static bool ForceNear; public static Rect? Only;
 
         sealed class Entry
         {
@@ -110,7 +112,7 @@ namespace SariDolmus
         }
 
         /// <summary>Tests (map sweep): build everything.</summary>
-        public void BuildAll() { foreach (var c in cells) if (!c.live) Build(c, false); }
+        public void BuildAll() { foreach (var c in cells) if (!c.live && (Only == null || Only.Value.Contains(c.c))) Build(c, ForceNear); }
 
         void LateUpdate()
         {
@@ -130,7 +132,7 @@ namespace SariDolmus
                     if (near != c.near) { c.d = d; swap.Add(c); }
                     else if (c.partial) CancelSwap(c);
                 }
-                else if (d < r || !Enabled) { c.d = d; want.Add(c); }
+                else if ((d < r || !Enabled) && (Only == null || Only.Value.Contains(c.c))) { c.d = d; want.Add(c); }
             }
             // nearest first, swaps before new cells; at least one per frame, then until the budget is spent
             if (swap.Count > 0)

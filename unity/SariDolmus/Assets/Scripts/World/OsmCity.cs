@@ -13,7 +13,7 @@ namespace SariDolmus
     /// Fills the same static lists the grid city fills (StreetLamps, TreeCanopies, CamObstacles, ShopSigns,
     /// Balconies, City.Rects for the map edge), so Atmosphere, FacadeLife and the camera work unchanged.
     /// </summary>
-    public class OsmCity : MonoBehaviour
+    public partial class OsmCity : MonoBehaviour
     {
         public const int BuildingLayer = 9;   // wall colliders: the chase camera sphere-casts against these
         const float SW = 2.8f, Kerb = .2f, GF = 3.6f, FH = 3.0f, Bay = 3.4f;
@@ -67,13 +67,16 @@ namespace SariDolmus
             // the kit only where LazyCells swaps bands (play mode, polygon map); the bake and the 1 km map get the far band
             kit = Game.OsmBig && Application.isPlaying && !NoKit ? Kit.Load("BuildingKit") : null;
             PerWindowLights = Application.isPlaying;
+            RecordGardens = kit != null;   // front gardens / parks are kit (near band) work: BuildExtras after the stops
             StreetKit.Begin(Game.OsmBig && Application.isPlaying);
             Materials();
             Ground();
             Roads();
             Areas();
             CollectPois();
+            LoadMosques();   // real mosques replace their apartment-block look (OsmExtras.cs)
             for (int i = 0; i < m.buildings.Length; i++) Building(i, m.buildings[i]);
+            BuildMosques();
             DeadEnds();
             // the carriageway is complete now (strips, junction fills, turning circles): markings and crossings are
             // checked against it, and the sidewalks are cut where they would lie on any of it
@@ -81,7 +84,9 @@ namespace SariDolmus
             Sidewalks();
             TreesAndLamps();
             StreetDressing();
-            cells.Flush(transform, "Osm");
+            // with the front gardens / parks to come (BuildExtras, after the stops) their ground joins these cell meshes:
+            // the lawn behind the walls shares the park grass buckets instead of adding a draw call per 60 m cell
+            if (!RecordGardens) cells.Flush(transform, "Osm");
             batch.Flush(transform, "OsmParts");
             farBatch.Flush(transform, "OsmFar");
             nearBatch.Flush(transform, "OsmKit");
@@ -1017,6 +1022,7 @@ namespace SariDolmus
                     cells.Tri(m, V(p0, y), V(p2, y), V(p1, y), UvW(p0, 6f), UvW(p2, 6f), UvW(p1, 6f));   // CCW → clockwise from above
                 }
                 if (a.kind == "park" || a.kind == "grass" || a.kind == "playground") parkPolys.Add(poly);
+                if (a.kind == "pitch" && Map.IsPolygon) pitchPolys.Add(poly);   // trees keep off the courts (whole neighbourhood only)
             }
         }
         readonly List<Vector2[]> parkPolys = new List<Vector2[]>();
@@ -1029,6 +1035,12 @@ namespace SariDolmus
             if (Net.BlocksLanes(poly)) { SkippedBuildings++; return; }   // across the traffic lanes (e.g. the metro station box on the boulevard)
             if (RoadNet.SignedArea(poly) < 0) System.Array.Reverse(poly);   // CCW: outward = right of each edge
             float area = RoadNet.SignedArea(poly);
+            if (mosqueOf != null && mosqueOf.TryGetValue(bi, out var mosque))
+            {   // the mosque's own parts (BuildMosques); the footprint stays for walkers, parking strips, couriers
+                BuildingPolys.Add(poly); BuildingHeights.Add(mosque.hallH); buildingGrid.Add(poly);
+                mosques.Add((bi, mosque, poly));
+                return;
+            }
             float H(int k) => MatLib.Hash(bi, k, 4242);
             // building type from the map: school, supermarket / shop building, or housing
             var kind = Kind.Housing;
@@ -1283,6 +1295,9 @@ namespace SariDolmus
                 }
                 if (entrance >= 0) entranceDone.Add(bi);
             }
+            if (RecordGardens && kind == Kind.Housing && facesStreet)
+                gardenFaces.Add(new GardenFace { bi = bi, p0 = p0, p1 = p1, t = t, n = n, shop = street, wall = wall,
+                                                 entrance = entrance >= 0 ? (Vector2?)((p0 + p1) / 2 + t * U(entrance)) : null });
 
             // ground floor: stone band (far) / stone parts (near); shops with signs on the street side
             farBatch.Box(P(0, GF / 2, -.05f), rot, new Vector3(len + .12f, GF, .22f), stone);
@@ -1556,6 +1571,7 @@ namespace SariDolmus
             // street trees on the sidewalks (palms on the boulevard), lamps on the kerb
             var pole = MatLib.Flat(MatLib.Hex(0x3b4048), .6f, .5f);
             var lampM = MatLib.Emissive(Color.white, MatLib.Hex(0xfff3c8), .4f);
+            lampHeadM = lampM;
             StreetKit.Set("KLampLens", lampM);
             foreach (var e in Net.Edges)
             {
@@ -1600,6 +1616,7 @@ namespace SariDolmus
             {
                 // (OnRoad sees only the nearest street: at a shallow merge a tree stood in the other street's lanes)
                 if (InsideBuilding(p) || OnRoad(p, 1.2f) || InTurningCircle(p) || OnAsphalt(p, 1f)) continue;
+                if (InMosqueYard(p) || OnCourt(p)) continue;   // şadırvan / minaret bases, sports pitches (OsmExtras.cs)
                 var prefab = kind == 0 ? plane : kind == 1 ? cypress : kind == 2 ? palm : kind == 3 ? (turunc ?? plane) : (pine ?? plane);
                 if (prefab == null) continue;
                 if (kind == 3) { Turunc++; if (Turunc == 12) SampleTurunc = p; }
@@ -1661,6 +1678,7 @@ namespace SariDolmus
                         if (!RoadNet.Inside(poly, p) || !Free(p, 1f)) continue;
                         // the bench's front (+z) faces into the park, its back to the street
                         StreetKit.Add(dress, "Bench", V(p, .04f), Quaternion.LookRotation(new Vector3(inward.x, 0, inward.y)), detail: true);
+                        benchSpots.Add(p);
                         StreetKit.Benches++;
                     }
                 }

@@ -69,6 +69,18 @@ namespace SariDolmus
                 yield return KitShots(game);
                 Quit(); yield break;
             }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdExtrasShots") >= 0)
+            {   // mosques, playgrounds, pitches, front gardens (AutoShotExtras.cs), then quit
+                if (!Game.Osm)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(Game.OsmScene);
+                    yield return null;
+                    while ((game = FindAnyObjectByType<Game>()) == null || !Game.Osm) yield return null;
+                    yield return Wait(1f);
+                }
+                yield return ExtrasShots(game);
+                Quit(); yield break;
+            }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdMirrorsOnly") >= 0)
             {   // quick check: mirrors from the cab + subtitle layout, then quit
                 game.StartGame(); yield return Wait(1f);
@@ -689,6 +701,7 @@ namespace SariDolmus
             Log($"osm bubble: car moves={game.traffic.BubbleMoves} walker moves={game.pedestrians.BubbleMoves}");
             var lz = LazyCells.Instance;
             if (lz != null) Log($"osm lazy cells: live {lz.LiveCells} of {lz.CellCount} cells, {lz.LiveMeshes} meshes, built {lz.BuiltTotal} dropped {lz.DroppedTotal} so far, last frame {lz.LastMs:F2} ms, radius {LazyCells.Radius:F0} m");
+            { var o = game.osmCity; Log($"osm extras: mosques={o.MosqueInfo.Count} parts={o.MosqueParts} missing={o.MosqueMissing}; playgrounds={o.Playgrounds} (made-up {o.VirtualPlaygrounds}) items={o.PlayItems} pitches={o.Pitches}; garden buildings={o.GardenBuildings} bays={o.WallBays} gates={o.WallGates} colliders={o.ExtraColliders}"); }
             Log($"osm pedestrians: people={Person.All.Count} street crossings so far={game.pedestrians.OsmCrossings}; red-light fines={Traffic.RedLightFines}");
             int inside = 0;
             foreach (var p in Person.All)
@@ -1099,7 +1112,16 @@ namespace SariDolmus
                 x0 = Mathf.Max(x0, F(box[0])); z0 = Mathf.Max(z0, F(box[1])); x1 = Mathf.Min(x1, F(box[2])); z1 = Mathf.Min(z1, F(box[3]));
             }
             FarCull.Enabled = false;   // it culls by the main camera, far from most tiles
-            if (LazyCells.Instance != null) { LazyCells.Enabled = false; LazyCells.Instance.BuildAll(); }
+            if (LazyCells.Instance != null)
+            {   // -sdSweepKit: the near band (Blender kits, park equipment, garden walls) in the swept box instead of the far one
+                LazyCells.Enabled = false;
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweepKit") >= 0)
+                {
+                    LazyCells.ForceNear = true;
+                    if (box != null && box.Length == 4) LazyCells.Only = Rect.MinMaxRect(x0 - Tile, z0 - Tile, x1 + Tile, z1 + Tile);
+                }
+                LazyCells.Instance.BuildAll();
+            }
             // road samples every 5 m with their names: which tiles have roads, and the index's street list
             var samples = new System.Collections.Generic.List<(Vector2 p, string name)>();
             foreach (var e in net.Edges)

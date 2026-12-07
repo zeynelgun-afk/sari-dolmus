@@ -227,7 +227,7 @@ namespace SariDolmus
                 {
                     int k = (int)(R() * idx.Count) % idx.Count;
                     var pl = Door(idx[k]);
-                    if (pl != null) { dest = pl; destBi = idx[k]; }
+                    if (pl != null && (TestDoorFilter == null || TestDoorFilter(pl))) { dest = pl; destBi = idx[k]; }
                     else idx.RemoveAt(k);
                 }
             }
@@ -578,6 +578,8 @@ namespace SariDolmus
         // ---------- tests ----------
         /// <summary>Tests: an order now (ignores the offer clock).</summary>
         public Order TestOffer() { nextOffer = 999f; return Offer(); }
+        /// <summary>Tests: only doors this accepts become delivery addresses (e.g. one behind a front-garden wall).</summary>
+        public static System.Func<Place, bool> TestDoorFilter;
         /// <summary>Tests: stop new offers (keep the list as it is).</summary>
         public void TestHoldOffers(bool hold) { nextOffer = hold ? 1e6f : 5f; }
     }

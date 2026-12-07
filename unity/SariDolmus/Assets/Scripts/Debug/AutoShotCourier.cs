@@ -243,7 +243,28 @@ namespace SariDolmus
             int gained = m.Money - money0;
             Log($"courier e2e: picked={o.picked} delivered={delivered} money {money0} → {m.Money} (+{gained} = pay {cr.LastPay} + tip {cr.LastTip}) " +
                 $"{(delivered && gained > 0 && gained == cr.LastPay + cr.LastTip ? "PASS" : "FAIL")}");
+            if (game.osmCity != null) Log($"courier e2e door: garden wall bays within 10 m of the door = {game.osmCity.GardenBaysNear(o.dest.front, 10f)}, nearest garden gate {game.osmCity.GardenGateDist(o.dest.front):F1} m (the kerb stop stays on the road)");
             yield return ScreenWithHud("k06b_deliver_hud");
+
+            // the same with a door behind a front-garden wall (OsmExtras): the customer waits inside the garden, the
+            // scooter stops at the kerb outside it
+            if (game.osmCity != null && game.osmCity.WallBays > 0)
+            {
+                Courier.TestDoorFilter = pl => game.osmCity.GardenBaysNear(pl.front, 10f) >= 2;
+                var g = cr.TestOffer();
+                Courier.TestDoorFilter = null;
+                if (g != null)
+                {
+                    for (int k = 0; k < 4 && cr.Focus != g; k++) cr.NextFocus();
+                    int moneyG = m.Money;
+                    Log($"courier e2e garden: order #{g.no} {g.shop.name} → {g.dest.name}; garden wall bays within 10 m of the door = {game.osmCity.GardenBaysNear(g.dest.front, 10f)}, nearest garden gate {game.osmCity.GardenGateDist(g.dest.front):F1} m");
+                    yield return RideTo(game, g.shop.stop, () => g.picked, "shop (garden test)", null);
+                    yield return RideTo(game, g.dest.stop, () => !cr.Orders.Contains(g), "door behind a garden wall", "k06c_deliver_garden_door");
+                    bool okG = !cr.Orders.Contains(g); int gainG = m.Money - moneyG;
+                    Log($"courier e2e garden: picked={g.picked} delivered={okG} money +{gainG} (pay {cr.LastPay} + tip {cr.LastTip}) {(okG && gainG > 0 ? "PASS" : "FAIL")}");
+                }
+                else Log("courier e2e garden: no order to a walled door FAIL");
+            }
 
             // crash while carrying: the parcel is damaged (a quarter off at the door)
             var c = cr.TestOffer();
