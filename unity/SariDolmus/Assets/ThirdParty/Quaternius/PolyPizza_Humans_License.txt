@@ -1,0 +1,13 @@
+Pedestrian bodies in Resources/Models/People.fbx (baked by blender/make_people.py)
+
+Creator: Quaternius (https://quaternius.com), published on Poly Pizza
+Licence: Creative Commons Zero v1.0 Universal (CC0 1.0), as stated on each model's page:
+  https://poly.pizza/m/HMnuH5geEG  Man
+  https://poly.pizza/m/mQnGoME1ez  Man in Suit
+  https://poly.pizza/m/AQsd9ngvKU  Woman
+  https://poly.pizza/m/jpKRgGDxhk  Woman Casual
+  https://poly.pizza/m/zMyPlQXBzq  Woman in Dress
+Downloaded 2026-12-06 from https://static.poly.pizza/<ResourceID>.glb (see assets-staging/polypizza-quaternius-humans/SOURCES.txt).
+
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+No attribution is required; this file records where the models came from.

@@ -35,6 +35,7 @@ namespace SariDolmus
             var yaw = Quaternion.LookRotation(new Vector3(away.x, 0, away.z).normalized + Vector3.forward * 1e-4f);
             transform.SetPositionAndRotation(transform.position + away.normalized * 1.2f + Vector3.up * .05f, yaw * Quaternion.Euler(-88, 0, 0));
             fallen = true;
+            ShowModel(false);
             SetUmbrella(false);
             StandStill();
         }
@@ -72,6 +73,82 @@ namespace SariDolmus
         }
 
         float H(int k) => MatLib.Hash(id, k, 7717);
+
+        // ---------- near the camera: a Blender-baked Quaternius character (blender/make_people.py) ----------
+        // Five CC0 bodies, each as 8 walk-cycle poses + 1 idle pose (static meshes; the pose follows the gait phase,
+        // no skinning). Within QualityMenu.PeopleRadius the primitive figure's renderers are switched off and the
+        // model shown, painted with this person's colours; seated, fallen, hailing (raised arm) and headscarf people
+        // keep the primitive figure (the bodies have no headscarf, no sitting or hailing pose).
+        static readonly string[] Variants = { "Man", "ManSuit", "Woman", "WomanCasual", "WomanDress" };
+        static Mesh[][] walkMeshes; static Mesh[] idleMeshes; static string[][] variantRoles; static bool modelsLoaded;
+        /// <summary>Tests: A/B, every person as the primitive figure.</summary>
+        public static bool ModelsOff;
+        /// <summary>Tests: people showing the model now.</summary>
+        public static int ModelsShown;
+        static Vector3 camPos; static int camFrame = -1;
+        int variant = -1; float modelScale = 1; MeshRenderer modelR; MeshFilter modelF; Renderer[] prim; bool modelOn; int shownFrame = -1;
+        System.Collections.Generic.Dictionary<string, Material> roleMats;
+
+        static void LoadModels()
+        {
+            modelsLoaded = true;
+            var go = Resources.Load<GameObject>("Models/People");
+            if (go == null) return;
+            walkMeshes = new Mesh[Variants.Length][]; idleMeshes = new Mesh[Variants.Length]; variantRoles = new string[Variants.Length][];
+            foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+            {
+                int us = mf.name.LastIndexOf('_'); if (us < 0) continue;
+                int v = System.Array.IndexOf(Variants, mf.name.Substring(0, us)); if (v < 0) continue;
+                string f = mf.name.Substring(us + 1);
+                if (f == "Idle")
+                {
+                    idleMeshes[v] = mf.sharedMesh;
+                    var ms = mf.GetComponent<MeshRenderer>().sharedMaterials;
+                    variantRoles[v] = new string[ms.Length];
+                    for (int i = 0; i < ms.Length; i++) { var n = ms[i] != null ? ms[i].name : ""; int sp = n.IndexOf(' '); variantRoles[v][i] = sp > 0 ? n.Substring(0, sp) : n; }
+                }
+                else if (f.Length > 1 && f[0] == 'W' && int.TryParse(f.Substring(1), out int k) && k < 8) (walkMeshes[v] ??= new Mesh[8])[k] = mf.sharedMesh;
+            }
+            for (int v = 0; v < Variants.Length; v++)
+                if (idleMeshes[v] == null || walkMeshes[v] == null || System.Array.IndexOf(walkMeshes[v], null) >= 0) { walkMeshes = null; return; }
+        }
+
+        void UpdateModel(bool walking)
+        {
+            if (variant < 0 || seated || fallen || ModelsOff) { ShowModel(false); return; }
+            if (camFrame != Time.frameCount) { camFrame = Time.frameCount; var c = Camera.main; camPos = c != null ? c.transform.position : new Vector3(1e6f, 0, 0); }
+            float r = QualityMenu.PeopleRadius;
+            bool near = r > 0 && (transform.position - camPos).sqrMagnitude < r * r;
+            ShowModel(near);
+            if (!near) return;
+            int k = ((int)Mathf.Floor(phase / (2 * Mathf.PI) * 8f) % 8 + 8) % 8;
+            var m = walking ? walkMeshes[variant][k] : idleMeshes[variant];
+            if (modelF.sharedMesh != m) modelF.sharedMesh = m;
+        }
+
+        void ShowModel(bool on)
+        {
+            if (on == modelOn) return;
+            if (on && modelR == null)
+            {
+                var go = new GameObject("Model"); go.transform.SetParent(transform, false);
+                go.transform.localScale = Vector3.one * modelScale;
+                modelF = go.AddComponent<MeshFilter>(); modelF.sharedMesh = idleMeshes[variant];
+                modelR = go.AddComponent<MeshRenderer>();
+                var roles = variantRoles[variant]; var mats = new Material[roles.Length];
+                for (int i = 0; i < roles.Length; i++) mats[i] = roleMats.TryGetValue(roles[i], out var mm) ? mm : roleMats["PDetail"];
+                modelR.sharedMaterials = mats;
+            }
+            modelOn = on;
+            if (modelR != null) modelR.enabled = on;
+            if (prim != null) foreach (var r in prim) if (r != null) r.enabled = !on;
+            ModelsShown += on ? 1 : -1;
+        }
+
+        void OnDestroyModel() { if (modelOn) ModelsShown--; }
+
+        /// <summary>Far from the camera (no Animate / StandStill calls there): show the primitive figure again.</summary>
+        public void ModelOff() { if (modelOn) ShowModel(false); }
 
         static GameObject Part(Transform parent, PrimitiveType t, Vector3 pos, Vector3 scale, Material m, Vector3 euler = default)
         {
@@ -171,6 +248,7 @@ namespace SariDolmus
 
         void OnDestroy()
         {
+            OnDestroyModel();
             // merged meshes are per person
             foreach (var mf in GetComponentsInChildren<MeshFilter>(true))
                 if (mf != null && mf.sharedMesh != null && mf.sharedMesh.name == "PersonPart") Destroy(mf.sharedMesh);
@@ -293,6 +371,20 @@ namespace SariDolmus
             }
             Merge(hips); Merge(chest); Merge(head);
             for (int i = 0; i < 2; i++) { Merge(legs[i]); Merge(knees[i]); Merge(arms[i]); Merge(elbows[i]); }
+            // the near-camera model: body by gender and clothes, painted with this person's colours
+            if (!modelsLoaded) LoadModels();
+            if (walkMeshes != null && !scarf)
+            {
+                variant = female ? (skirt ? 4 : H(30) < .5f ? 2 : 3) : (jacket ? 1 : 0);
+                modelScale = h;
+                roleMats = new System.Collections.Generic.Dictionary<string, Material>
+                {
+                    ["PSkin"] = skin, ["PHair"] = hairM, ["PDark"] = dark, ["PShirt"] = variant == 0 ? top : shirt, ["PTop"] = top,
+                    ["PPants"] = pants, ["PShoes"] = shoeM, ["PDress"] = MatLib.Flat(MatLib.Hex(Scarves[(int)(H(10) * Scarves.Length)]), .1f),
+                    ["PDetail"] = MatLib.Flat(MatLib.Hex(0x8a2a2a), .3f),
+                };
+                prim = GetComponentsInChildren<MeshRenderer>(true);
+            }
             StandStill();
         }
 
@@ -300,6 +392,7 @@ namespace SariDolmus
         public void Animate(float dt, float rate = 8f)
         {
             phase += dt * rate;
+            UpdateModel(true);
             if (legs[0] == null || seated || fallen) return;
             for (int i = 0; i < 2; i++)
             {
@@ -326,6 +419,7 @@ namespace SariDolmus
             transform.SetParent(parent, false);
             transform.localRotation = Quaternion.identity;
             seated = true;
+            ShowModel(false);
             SetUmbrella(false);
             if (legs[0] == null) { transform.localPosition = parent.InverseTransformPoint(seat.position) + new Vector3(0, -.84f, 0); return; }
             transform.localPosition = parent.InverseTransformPoint(seat.position) + new Vector3(0, -(hipY - .06f), -.04f);
@@ -346,6 +440,7 @@ namespace SariDolmus
         public void RaiseArm(float time)
         {
             if (arms[1] == null) return;
+            ShowModel(false);   // the bodies have no hailing pose
             if (umbrella != null) { arms[0].localRotation = Quaternion.Euler(-165 + Mathf.Sin(time * 6) * 10, 0, 10); elbows[0].localRotation = Quaternion.Euler(-15, 0, 0); return; }
             arms[1].localRotation = Quaternion.Euler(-165 + Mathf.Sin(time * 6) * 10, 0, -10);
             elbows[1].localRotation = Quaternion.Euler(-15 - Mathf.Sin(time * 6) * 10, 0, 0);
@@ -357,7 +452,7 @@ namespace SariDolmus
         /// </summary>
         public void CheckWatch(float time)
         {
-            if (legs[0] == null || seated || fallen) return;
+            if (legs[0] == null || seated || fallen || modelOn) return;
             float u = Mathf.Repeat(time + id * 2.3f, 8f);
             if (u > 2.2f) return;
             float k = Mathf.SmoothStep(0, 1, Mathf.Min(u / .35f, (2.2f - u) / .35f));
@@ -370,6 +465,7 @@ namespace SariDolmus
         public void StandStill()
         {
             if (legs[0] == null) return;
+            UpdateModel(false);
             float t = Time.time + id * 1.7f;
             float shift = Mathf.Sin(t * .7f);
             body.localPosition = new Vector3(shift * .015f, 0, 0);

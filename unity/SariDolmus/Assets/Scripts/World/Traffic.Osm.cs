@@ -165,13 +165,19 @@ namespace SariDolmus
                     var go = new GameObject("TrafikIsigi");
                     go.transform.SetParent(transform, false);
                     go.transform.SetPositionAndRotation(new Vector3(at.x, .2f, at.y), Quaternion.LookRotation(new Vector3(-t.x, 0, -t.y)));
-                    SimpleCar.Part(go, PrimitiveType.Cylinder, new Vector3(0, 1.6f, 0), new Vector3(.12f, 1.6f, .12f), pole);
-                    SimpleCar.Part(go, PrimitiveType.Cube, new Vector3(0, 3.5f, 0), new Vector3(.36f, 1f, .26f), housing);
                     var lamps = new Material[3];
-                    for (int k = 0; k < 3; k++)
+                    for (int k = 0; k < 3; k++) lamps[k] = MatLib.Emissive(k == 0 ? MatLib.Hex(0x3a0a08) : k == 1 ? MatLib.Hex(0x3a2a06) : MatLib.Hex(0x06301a), Color.black, 0);
+                    // the Blender signal head (StreetKit, lenses take the switching materials); the old primitives
+                    // without the kit, and in tests kept inactive beside it for the A/B
+                    bool kitHead = Game.OsmBig && StreetKit.TrafficHead(go, lamps);
+                    if (!kitHead || GameSettings.IsTest)
                     {
-                        lamps[k] = MatLib.Emissive(k == 0 ? MatLib.Hex(0x3a0a08) : k == 1 ? MatLib.Hex(0x3a2a06) : MatLib.Hex(0x06301a), Color.black, 0);
-                        SimpleCar.Part(go, PrimitiveType.Sphere, new Vector3(0, 3.82f - k * .31f, .14f), new Vector3(.22f, .22f, .05f), lamps[k]);
+                        var oldGo = kitHead ? new GameObject("Eski") : go;
+                        if (kitHead) oldGo.transform.SetParent(go.transform, false);
+                        SimpleCar.Part(oldGo, PrimitiveType.Cylinder, new Vector3(0, 1.6f, 0), new Vector3(.12f, 1.6f, .12f), pole);
+                        SimpleCar.Part(oldGo, PrimitiveType.Cube, new Vector3(0, 3.5f, 0), new Vector3(.36f, 1f, .26f), housing);
+                        for (int k = 0; k < 3; k++) SimpleCar.Part(oldGo, PrimitiveType.Sphere, new Vector3(0, 3.82f - k * .31f, .14f), new Vector3(.22f, .22f, .05f), lamps[k]);
+                        if (kitHead) StreetKit.Pair(go.transform.Find("Kit").gameObject, oldGo);
                     }
                     grp.heads.Add((lamps, t));
                     CamObstacles.Segments.Add((new Vector3(at.x, 0, at.y), new Vector3(at.x, 4.1f, at.y), .5f));

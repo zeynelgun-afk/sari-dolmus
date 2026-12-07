@@ -57,6 +57,18 @@ namespace SariDolmus
                 yield return PerfBench(game);
                 Quit(); yield break;
             }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdKitShots") >= 0)
+            {   // Blender kit close-ups, kit on and off (AutoShotKit.cs), then quit
+                if (!Game.Osm)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(Game.OsmScene);
+                    yield return null;
+                    while ((game = FindAnyObjectByType<Game>()) == null || !Game.Osm) yield return null;
+                    yield return Wait(1f);
+                }
+                yield return KitShots(game);
+                Quit(); yield break;
+            }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdMirrorsOnly") >= 0)
             {   // quick check: mirrors from the cab + subtitle layout, then quit
                 game.StartGame(); yield return Wait(1f);

@@ -124,6 +124,7 @@ namespace SariDolmus
                 if (w.dir < 0) t = -t;
                 w.p.transform.SetPositionAndRotation(new Vector3(p.x, .2f, p.y), Quaternion.Euler(0, Mathf.Atan2(t.x, t.y) * Mathf.Rad2Deg, 0));
                 if ((p.x - cam.x) * (p.x - cam.x) + (p.y - cam.z) * (p.y - cam.z) < 70f * 70f) w.p.Animate(dt, 4.6f * w.sp);
+                else w.p.ModelOff();   // moved away (bubble, camera jump): back to the light figure
             }
         }
 

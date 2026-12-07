@@ -15,6 +15,10 @@ namespace SariDolmus
     /// the start synchronously. Renderers made later join FarCull (detail distance, fog) and get Atmosphere's
     /// material clones (<see cref="Remap"/>: wet asphalt, lit windows), exactly like the ones built at start.
     /// Only on polygon maps (MeshBatch.Lazy); the 1 km map and the grid city flush everything at once as before.
+    /// Level of detail (2026-12-07, the Blender building kit): entries carry a band (MeshBatch.Band). A built cell
+    /// within <see cref="NearRadius"/> holds its band-1 entries (kit parts: recessed windows, balconies, shop fronts…),
+    /// beyond it the band-2 ones (the old code-built stand-ins at the same places); band 0 is always there. The swap
+    /// builds the new band before it destroys the old one in the same frame (no gap), 20 m hysteresis.
     /// </summary>
     public class LazyCells : MonoBehaviour
     {
@@ -24,22 +28,27 @@ namespace SariDolmus
         /// <summary>Atmosphere's clones of shared materials (set once it has collected them).</summary>
         public static System.Func<Material, Material> Remap;
 
-        const float CellSize = 60f, HalfDiag = 43f, Hysteresis = 60f, BudgetMs = 2.5f;
+        const float CellSize = 60f, HalfDiag = 43f, Hysteresis = 60f, BudgetMs = 2.5f, NearHysteresis = 20f;
+        /// <summary>Tests: A/B, the kit off everywhere (every cell shows its far band).</summary>
+        public static bool KitOff;
+        /// <summary>Kit radius (m) now: QualityMenu's per level, 0 = never.</summary>
+        public static float NearRadius => KitOff ? 0f : QualityMenu.KitRadius;
 
         sealed class Entry
         {
             public CombineInstance[] items; public Material mat; public bool shadows, detail; public string name;
             public Transform parent; public GameObject go; public Mesh mesh;
             public System.Func<Transform, GameObject> spawn;   // instead of a merged mesh: builds its own objects
+            public int band;
         }
-        sealed class Cell { public Vector2 c; public readonly List<Entry> es = new List<Entry>(); public bool live; public float d; }
+        sealed class Cell { public Vector2 c; public readonly List<Entry> es = new List<Entry>(); public bool live, near, partial; public float d; }
         readonly Dictionary<(int, int), Cell> map = new Dictionary<(int, int), Cell>();
         readonly List<Cell> cells = new List<Cell>();
-        readonly List<Cell> want = new List<Cell>();
+        readonly List<Cell> want = new List<Cell>(), swap = new List<Cell>();
         static readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
 
         /// <summary>Tests: cells built now / in all, entries (meshes) live, cells built and dropped so far, last frame's ms.</summary>
-        public int LiveCells, LiveMeshes, BuiltTotal, DroppedTotal; public float LastMs;
+        public int LiveCells, LiveMeshes, BuiltTotal, DroppedTotal, NearCells, Swaps; public float LastMs;
         public int CellCount => cells.Count;
 
         public static LazyCells Get()
@@ -53,14 +62,14 @@ namespace SariDolmus
         /// <summary>Residency radius (m, planar from the camera): fog end (rain 230 … sunny 420) + 70, at least 370.</summary>
         public static float Radius => Mathf.Max(300f, RenderSettings.fog ? RenderSettings.fogEndDistance : 600f) + 70f;
 
-        public void Add(CombineInstance[] items, Material mat, bool shadows, bool detail, int cx, int cz, Transform parent, string name)
+        public void Add(CombineInstance[] items, Material mat, bool shadows, bool detail, int cx, int cz, Transform parent, string name, int band = 0)
         {
             if (!map.TryGetValue((cx, cz), out var c))
             {
                 c = new Cell { c = new Vector2((cx + .5f) * CellSize, (cz + .5f) * CellSize) };
                 map[(cx, cz)] = c; cells.Add(c);
             }
-            c.es.Add(new Entry { items = items, mat = mat, shadows = shadows, detail = detail, name = name, parent = parent });
+            c.es.Add(new Entry { items = items, mat = mat, shadows = shadows, detail = detail, name = name, parent = parent, band = band });
         }
 
         /// <summary>A cell's own objects (e.g. its parked cars): spawn(parent) builds them, the cell destroys them again.</summary>
@@ -93,49 +102,117 @@ namespace SariDolmus
         public void Prime(Vector2 p)
         {
             float r = Radius;
-            foreach (var c in cells) if (!c.live && (c.c - p).magnitude - HalfDiag < r) Build(c);
+            foreach (var c in cells)
+            {
+                float d = (c.c - p).magnitude - HalfDiag;
+                if (!c.live && d < r) Build(c, d < NearRadius);
+            }
         }
 
         /// <summary>Tests (map sweep): build everything.</summary>
-        public void BuildAll() { foreach (var c in cells) if (!c.live) Build(c); }
+        public void BuildAll() { foreach (var c in cells) if (!c.live) Build(c, false); }
 
         void LateUpdate()
         {
             clock.Restart();
             var p = CamXZ();
             float r = Radius;
-            if (!Enabled) { foreach (var c in cells) if (!c.live) Build(c); LastMs = (float)clock.Elapsed.TotalMilliseconds; return; }
-            want.Clear();
+            float nr = NearRadius;
+            want.Clear(); swap.Clear();
             for (int i = 0; i < cells.Count; i++)
             {
                 var c = cells[i];
                 float d = (c.c - p).magnitude - HalfDiag;
-                if (c.live) { if (d > r + Hysteresis) Drop(c); }
-                else if (d < r) { c.d = d; want.Add(c); }
+                if (c.live)
+                {
+                    if (Enabled && d > r + Hysteresis) { Drop(c); continue; }
+                    bool near = nr > 0 && (c.near ? d < nr + NearHysteresis : d < nr);
+                    if (near != c.near) { c.d = d; swap.Add(c); }
+                    else if (c.partial) CancelSwap(c);
+                }
+                else if (d < r || !Enabled) { c.d = d; want.Add(c); }
             }
-            if (want.Count > 0)
+            // nearest first, swaps before new cells; at least one per frame, then until the budget is spent
+            if (swap.Count > 0)
+            {
+                swap.Sort((a, b) => a.d.CompareTo(b.d));
+                for (int i = 0; i < swap.Count; i++)
+                {
+                    Swap(swap[i]);
+                    if (clock.Elapsed.TotalMilliseconds > BudgetMs) break;
+                }
+                ActiveSwaps = swap.Count;
+            }
+            if (want.Count > 0 && (swap.Count == 0 || clock.Elapsed.TotalMilliseconds <= BudgetMs || !Enabled))
             {
                 want.Sort((a, b) => a.d.CompareTo(b.d));
-                // nearest first; at least one cell per frame, then until the budget is spent
                 for (int i = 0; i < want.Count; i++)
                 {
-                    Build(want[i]);
-                    if (clock.Elapsed.TotalMilliseconds > BudgetMs) break;
+                    Build(want[i], want[i].d < nr);
+                    if (Enabled && clock.Elapsed.TotalMilliseconds > BudgetMs) break;
                 }
             }
             LastMs = (float)clock.Elapsed.TotalMilliseconds;
+            if (LastMs > MaxMs) MaxMs = LastMs;
+            if (swap.Count > 0 || want.Count > 0) { BusyFrames++; BusyMs += LastMs; }
         }
 
-        void Build(Cell c)
+        /// <summary>Tests: worst frame (ms) and frames / total ms spent building or swapping, since the last reset.</summary>
+        public float MaxMs, BusyMs; public int BusyFrames;
+        public void ResetStats() { MaxMs = BusyMs = 0; BusyFrames = 0; }
+
+        /// <summary>
+        /// Near ↔ far: build the other band's entries (one merged piece at a time; a big cell continues next frame
+        /// when the budget is spent), then destroy this band's in the same frame as the last piece.
+        /// </summary>
+        void Swap(Cell c)
         {
-            foreach (var e in c.es)
+            int oldBand = c.near ? 1 : 2, newBand = c.near ? 2 : 1;
+            // the kit's plaster / stone panels last: they hide the shell's painted windows, so a half-built cell
+            // must not show them before the kit's windows (the far glass sits behind them)
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var e in c.es)
+                    if (e.band == newBand && e.go == null && e.mesh == null && IsPanel(e) == (pass == 1))
+                    {
+                        BuildEntry(e); c.partial = true;
+                        if (clock.Elapsed.TotalMilliseconds > BudgetMs) return;
+                    }
+            foreach (var e in c.es) if (e.band == oldBand) DropEntry(e);
+            c.near = !c.near; c.partial = false;
+            NearCells += c.near ? 1 : -1; Swaps++;
+        }
+
+        static bool IsPanel(Entry e) => e.band == 1 && e.mat != null && (e.mat.name.StartsWith("PlasterKit") || e.mat.name.StartsWith("StoneKit"));
+
+        /// <summary>A swap given up half way (the camera turned back): drop the other band's pieces built so far.</summary>
+        void CancelSwap(Cell c)
+        {
+            int other = c.near ? 2 : 1;
+            foreach (var e in c.es) if (e.band == other) DropEntry(e);
+            c.partial = false;
+        }
+
+        /// <summary>Tests: cells waiting to swap bands (last frame).</summary>
+        public int ActiveSwaps;
+
+        void Build(Cell c, bool near)
+        {
+            c.near = near;
+            int band = near ? 1 : 2;
+            foreach (var e in c.es) if (e.band == 0 || e.band == band) BuildEntry(e);
+            c.live = true; LiveCells++; BuiltTotal++;
+            if (near) NearCells++;
+        }
+
+        void BuildEntry(Entry e)
+        {
             {
                 if (e.spawn != null)
                 {
                     e.go = e.spawn(e.parent);
                     if (e.go != null && FarCull.Instance != null) foreach (var sr in e.go.GetComponentsInChildren<Renderer>()) FarCull.Instance.Add(sr);
                     LiveMeshes++;
-                    continue;
+                    return;
                 }
                 var mesh = new Mesh { indexFormat = IndexFormat.UInt32, name = e.name };
                 mesh.CombineMeshes(e.items, true, true);
@@ -153,19 +230,22 @@ namespace SariDolmus
                 if (FarCull.Instance != null) FarCull.Instance.Add(r);
                 LiveMeshes++;
             }
-            c.live = true; LiveCells++; BuiltTotal++;
+        }
+
+        void DropEntry(Entry e)
+        {
+            if (e.go == null && e.mesh == null) return;
+            if (e.go != null) Destroy(e.go);
+            if (e.mesh != null) Destroy(e.mesh);
+            e.go = null; e.mesh = null;
+            LiveMeshes--;
         }
 
         void Drop(Cell c)
         {
-            foreach (var e in c.es)
-            {
-                if (e.go != null) Destroy(e.go);
-                if (e.mesh != null) Destroy(e.mesh);
-                e.go = null; e.mesh = null;
-                LiveMeshes--;
-            }
-            c.live = false; LiveCells--; DroppedTotal++;
+            foreach (var e in c.es) DropEntry(e);
+            if (c.near) NearCells--;
+            c.live = false; c.near = false; c.partial = false; LiveCells--; DroppedTotal++;
         }
     }
 }

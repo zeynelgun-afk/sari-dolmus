@@ -81,11 +81,17 @@ namespace SariDolmus
                             px = bc.x + sx * (B / 2 + 3.2f) + (sz != 0 ? 6 : 0), pz = bc.y + sz * (B / 2 + 3.2f) + (sx != 0 ? 6 : 0), fx = sx, fz = sz
                         });
             // shelters, signs and road paint (StopModel), merged per material
-            var stopBatch = new MeshBatch();
+            // whole-neighbourhood map: the Blender shelter near the camera (StreetKit), the boxes beyond (LazyCells bands)
+            bool kitStops = Game.OsmBig && StreetKit.K != null;
+            var stopBatch = new MeshBatch { Lazy = kitStops };
+            var stopFar = new MeshBatch { Lazy = kitStops, Band = 2 };
+            var stopNear = kitStops ? new MeshBatch { Lazy = true, Band = 1 } : null;
             var stopRoot = new GameObject("Duraklar").transform;
             stopRoot.SetParent(transform, false);
-            for (int i = 0; i < Stops.Count; i++) StopModel.Build(stopBatch, stopRoot, Stops[i], Game.Osm ? "İTİMAT 4" : null, i);
+            for (int i = 0; i < Stops.Count; i++) StopModel.Build(stopBatch, stopFar, stopNear, stopRoot, Stops[i], Game.Osm ? "İTİMAT 4" : null, i);
             stopBatch.Flush(stopRoot, "Durak");
+            stopFar.Flush(stopRoot, "DurakEski");
+            stopNear?.Flush(stopRoot, "DurakKit");
 
             ringMat = MatLib.Emissive(Green, Green, .8f);
             ringMat2 = MatLib.Emissive(Green, Green, .8f);   // every other segment: green when people board after the drop

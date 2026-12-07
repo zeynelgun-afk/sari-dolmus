@@ -97,6 +97,12 @@ namespace SariDolmus
             SurfaceMaterials();
         }
 
+        /// <summary>
+        /// Real map: every building glass material glows at night and its emission map picks the lit windows
+        /// (OsmCity.Glass, per window and the same near and far); balcony glass (9fb6c8) never.
+        /// </summary>
+        static bool PerWindow(string n) => OsmCity.PerWindowLights && n.Length == 11 && n.StartsWith("Glass") && n != "Glass9fb6c8";   // "Glass" + hex: buildings only (car glass is "Glass")
+
         void CollectMaterials()
         {
             var cloned = new Dictionary<Material, Material>();
@@ -120,7 +126,8 @@ namespace SariDolmus
                         if (ground) wetMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white, c.HasProperty("_Smoothness") ? c.GetFloat("_Smoothness") : .1f, n.StartsWith("Grass")));
                         else if (leaf) leafMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white,
                                                      n.Contains("Evergreen") || n.Contains("Cypress") || n.StartsWith("Frond")));   // no autumn colours
-                        else if (MatLib.Hash(windowMats.Count, 3, 11) < .45f) windowMats.Add(c);   // ~45 % of window colours light up at night
+                        else if (PerWindow(n)) windowMats.Add(c);
+                        else if (!OsmCity.PerWindowLights && MatLib.Hash(windowMats.Count, 3, 11) < .45f) windowMats.Add(c);   // ~45 % of window colours light up at night
                     }
                     mats[i] = c; changed = true;
                 }
@@ -141,7 +148,8 @@ namespace SariDolmus
                     cloned[m] = c;
                     if (ground) wetMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white, c.HasProperty("_Smoothness") ? c.GetFloat("_Smoothness") : .1f, n.StartsWith("Grass")));
                     else if (leaf) leafMats.Add((c, c.HasProperty("_BaseColor") ? c.GetColor("_BaseColor") : Color.white, n.Contains("Evergreen") || n.Contains("Cypress") || n.StartsWith("Frond")));
-                    else if (MatLib.Hash(windowMats.Count, 3, 11) < .45f) windowMats.Add(c);
+                    else if (PerWindow(n)) windowMats.Add(c);
+                    else if (!OsmCity.PerWindowLights && MatLib.Hash(windowMats.Count, 3, 11) < .45f) windowMats.Add(c);
                 }
                 LazyCells.Remap = m => m != null && cloned.TryGetValue(m, out var c) ? c : m;
             }

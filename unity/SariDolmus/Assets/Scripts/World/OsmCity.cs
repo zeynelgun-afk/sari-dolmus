@@ -25,6 +25,8 @@ namespace SariDolmus
         static readonly int[] SignCols = { 0xc8452f, 0x2f7d5b, 0x2b5fa8, 0xe0a020, 0x7a2f5c, 0x2a2d33, 0xf0f0f0 };
 
         public MapData Map;
+        /// <summary>Tests (-sdNoKit): build without the Blender building kit.</summary>
+        public static bool NoKit;
         public RoadNet Net;
         public readonly List<Vector2[]> BuildingPolys = new List<Vector2[]>();
         public readonly List<float> BuildingHeights = new List<float>();
@@ -36,6 +38,11 @@ namespace SariDolmus
 
         CellMeshes cells;
         MeshBatch batch;
+        // buildings' level of detail (LazyCells bands): the Blender kit near the camera, code-built stand-ins beyond
+        MeshBatch farBatch, nearBatch;
+        Kit kit; Kit.Palette pal;
+        /// <summary>Tests: kit parts placed / their triangles (whole map), buildings dressed with the kit.</summary>
+        public int KitParts, KitBuildings; public long KitTris;
         Material asph, side, kerb, paint, lot, grass, soil, stone, roof, cornice, slab, frame, sill, acM, shopFrame;
         readonly Dictionary<int, Material> glassCache = new Dictionary<int, Material>();
         readonly Material[] wallMats = new Material[Walls.Length];
@@ -55,6 +62,12 @@ namespace SariDolmus
 
             cells = new CellMeshes();
             batch = new MeshBatch { Lazy = Game.OsmBig };   // polygon map: merged near the camera only (LazyCells)
+            farBatch = new MeshBatch { Lazy = Game.OsmBig, Band = 2 };
+            nearBatch = new MeshBatch { Lazy = Game.OsmBig, Band = 1 };
+            // the kit only where LazyCells swaps bands (play mode, polygon map); the bake and the 1 km map get the far band
+            kit = Game.OsmBig && Application.isPlaying && !NoKit ? Kit.Load("BuildingKit") : null;
+            PerWindowLights = Application.isPlaying;
+            StreetKit.Begin(Game.OsmBig && Application.isPlaying);
             Materials();
             Ground();
             Roads();
@@ -67,8 +80,12 @@ namespace SariDolmus
             foreach (var ed in Net.Edges) { float s0 = Trim(ed, true), s1 = ed.len - Trim(ed, false); if (s1 - s0 >= .3f) Markings(ed, s0, s1); }
             Sidewalks();
             TreesAndLamps();
+            StreetDressing();
             cells.Flush(transform, "Osm");
             batch.Flush(transform, "OsmParts");
+            farBatch.Flush(transform, "OsmFar");
+            nearBatch.Flush(transform, "OsmKit");
+            if (kit != null) { KitParts = kit.Placed; KitTris = kit.Tris; }
 
             // keep the bus inside the extract: walls a little beyond the playable square / polygon
             if (m.IsPolygon) EdgeWalls(m, 45f);
@@ -180,7 +197,44 @@ namespace SariDolmus
                 wallMats[i].name = "Plaster" + i;
                 MatLib.SetNormal(wallMats[i], MatLib.PlasterNormal(), .5f);
             }
+            if (Game.OsmBig && Application.isPlaying && !NoKit) KitMaterials();
         }
+
+        // kit materials (near band): plain plaster per wall colour, the shell's stone at the kit's UV scale, PVC frames…
+        readonly Material[] plainMats = new Material[Walls.Length];
+        Material kitStone, frameWhite, metalM, darkM, kepenkM, blueM, tankM, tankBlackM, solarM, plainSchool;
+        readonly Material[] shutterMats = new Material[3], doorMats = new Material[3];
+
+        void KitMaterials()
+        {
+            var bump = wallMats[0].GetTexture("_BumpMap") as Texture2D;
+            for (int i = 0; i < Walls.Length; i++)
+            {
+                plainMats[i] = MatLib.Make(Color.white, .05f, 0f, PlainTexture(MatLib.Hex(Walls[i]), i));
+                plainMats[i].name = "PlasterKit" + i;
+                if (bump != null) MatLib.SetNormal(plainMats[i], bump, .5f);
+            }
+            kitStone = MatLib.Make(Color.white, .12f, 0f, stone.GetTexture("_BaseMap") as Texture2D, new Vector2(2, 1)); kitStone.name = "StoneKit";
+            var sb = stone.GetTexture("_BumpMap") as Texture2D; if (sb != null) MatLib.SetNormal(kitStone, sb, 1f);
+            frameWhite = MatLib.Flat(MatLib.Hex(0xeeeeea), .45f);
+            metalM = MatLib.Flat(MatLib.Hex(0x6e7378), .4f, .7f);
+            darkM = MatLib.Flat(MatLib.Hex(0x303236), .3f);
+            kepenkM = MatLib.Flat(MatLib.Hex(0xa7abb0), .5f, .6f);
+            blueM = MatLib.Flat(MatLib.Hex(0x1e5fb4), .45f);
+            tankM = MatLib.Flat(MatLib.Hex(0xeeeeee), .6f, .3f);
+            tankBlackM = MatLib.Flat(MatLib.Hex(0x222326), .3f);
+            solarM = MatLib.Flat(MatLib.Hex(0x1f3550), .85f, .5f);
+            shutterMats[0] = MatLib.Flat(MatLib.Hex(0xe6e3db), .35f); shutterMats[1] = MatLib.Flat(MatLib.Hex(0xcdbb98), .35f); shutterMats[2] = MatLib.Flat(MatLib.Hex(0xb7babd), .4f, .3f);
+            doorMats[0] = MatLib.Flat(MatLib.Hex(0x5a3e2b), .35f); doorMats[1] = MatLib.Flat(MatLib.Hex(0x3b3f45), .45f, .5f); doorMats[2] = MatLib.Flat(MatLib.Hex(0x7a4a2a), .35f);
+        }
+
+        /// <summary>The facade texture's plaster without the window: the kit's plain wall, tiled every 3.6 m.</summary>
+        static Texture2D PlainTexture(Color baseCol, int seed) => MatLib.Tex(128, 128, (x, y) =>
+        {
+            float blot = (Mathf.PerlinNoise(x * .05f + seed * 7.3f, y * .04f) - .5f) * .08f + (MatLib.Hash(x, y, 90 + seed) - .5f) * .04f;
+            float k = 1 + blot;
+            return new Color(baseCol.r * k, baseCol.g * k, baseCol.b * k);
+        });
 
         Material Glass(int hex)
         {
@@ -188,10 +242,47 @@ namespace SariDolmus
             {
                 m = MatLib.Make(MatLib.Hex(hex) * .55f, .96f, .7f);
                 m.name = "Glass" + hex.ToString("x6");
+                // night lights per window, not per material: the emission map is dark on its left half and lit on its
+                // right half; a pane's UV (all four corners at u .25 or .75) decides whether it glows when Atmosphere
+                // turns the material's emission on at night (QuadLit / QuadDark, Kit lit / dark variants)
+                if (hex != 0x9fb6c8 && m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", WindowEmission);
                 glassCache[hex] = m;
             }
             return m;
         }
+
+        /// <summary>
+        /// The building glass lights windows one by one (true while an OsmCity is built in play mode): Atmosphere then
+        /// puts every "Glass…" building material on its night list instead of lighting ~45 % of the colours whole.
+        /// </summary>
+        public static bool PerWindowLights;
+        static Texture2D windowEmission;
+        static Texture2D WindowEmission
+        {
+            get
+            {
+                if (windowEmission != null) return windowEmission;
+                windowEmission = new Texture2D(2, 1, TextureFormat.RGBA32, false, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "WindowEmission" };
+                windowEmission.SetPixel(0, 0, Color.black); windowEmission.SetPixel(1, 0, Color.white);
+                windowEmission.Apply(false, true);
+                return windowEmission;
+            }
+        }
+        static Mesh quadLit, quadDark;
+        /// <summary>Unity's quad with every UV at (0.75, 0.5): a pane that lights up at night.</summary>
+        public static Mesh QuadLit => quadLit != null ? quadLit : quadLit = ConstUvQuad(.75f, "QuadLit");
+        /// <summary>Unity's quad with every UV at (0.25, 0.5): a pane that stays dark.</summary>
+        public static Mesh QuadDark => quadDark != null ? quadDark : quadDark = ConstUvQuad(.25f, "QuadDark");
+        static Mesh ConstUvQuad(float u, string name)
+        {
+            var m = Object.Instantiate(MeshBatch.Quad); m.name = name;
+            var uv = new Vector2[m.vertexCount]; for (int i = 0; i < uv.Length; i++) uv[i] = new Vector2(u, .5f);
+            m.uv = uv;
+            return m;
+        }
+
+        /// <summary>Night light of upper-floor / ground-floor window (bay b, floor fl) of the current wall: about a third, same in both bands.</summary>
+        static bool WindowLit(float h) => h < .32f;
 
         /// <summary>One bay × one floor of plastered wall with a white-framed window opening (glass is a separate quad).</summary>
         static Texture2D FacadeTexture(Color baseCol, int seed) => MatLib.Tex(128, 128, (x, y) =>
@@ -961,6 +1052,7 @@ namespace SariDolmus
             string label = !string.IsNullOrEmpty(b.name) ? b.name : kind == Kind.School ? "OKUL" : null;
             bool nameDone = label == null;
 
+            if (kit != null && UsesKit(small, kind)) SetPalette(bi, wall, glassHex, kind);
             var col = new GameObject("BuildingWalls"); col.layer = BuildingLayer; col.transform.SetParent(transform, false);
             for (int i = 0; i < poly.Length; i++)
             {
@@ -984,14 +1076,37 @@ namespace SariDolmus
                 Vector2 a = poly[tris[k]], bb = poly[tris[k + 1]], c = poly[tris[k + 2]];
                 cells.Tri(roof, V(a, top), V(c, top), V(bb, top), a / 4, c / 4, bb / 4);
             }
+            bool kitted = UsesKit(small, kind);
             for (int i = 0; i < poly.Length; i++)
             {
                 Vector2 p0 = poly[i], p1 = poly[(i + 1) % poly.Length]; float len = (p1 - p0).magnitude; if (len < .3f) continue;
                 var t = (p1 - p0) / len; var n = RoadNet.Right(t); var mid = (p0 + p1) / 2;
-                batch.Box(new Vector3(mid.x, top + .25f, mid.y), Quaternion.LookRotation(new Vector3(n.x, 0, n.y)), new Vector3(len + .3f, .5f, .3f), cornice);
+                var rot = Quaternion.LookRotation(new Vector3(n.x, 0, n.y));
+                (kitted ? farBatch : batch).Box(new Vector3(mid.x, top + .25f, mid.y), rot, new Vector3(len + .3f, .5f, .3f), cornice);
+                if (kitted && kit != null)
+                {
+                    // cornice: frieze over the last floor, projecting moulding, parapet (1.1 m from top - 0.6)
+                    kit.Add(nearBatch, "K_Cornice", Matrix4x4.TRS(new Vector3(mid.x, top - .6f, mid.y), rot, new Vector3(len + .3f, 1, 1)), pal, castFor: KitCasts);
+                    // corner pilaster at the start vertex, square to the mean of the two walls' normals
+                    Vector2 pp = poly[(i - 1 + poly.Length) % poly.Length];
+                    var tp = (p0 - pp).normalized; var nm = (RoadNet.Right(tp) + n).normalized;
+                    if ((p0 - pp).magnitude >= .3f && nm.sqrMagnitude > .01f)
+                    {
+                        var prot = Quaternion.LookRotation(new Vector3(nm.x, 0, nm.y));
+                        kit.Add(nearBatch, "C_PilasterStone", Matrix4x4.TRS(V(p0, 0), prot, new Vector3(1, GF, 1)), pal);
+                        kit.Add(nearBatch, "C_Pilaster", Matrix4x4.TRS(V(p0, GF), prot, new Vector3(1, top + .5f - GF, 1)), pal);
+                    }
+                }
             }
-            if (!small && kind == Kind.Housing) RoofClutter(bi, poly, top);
+            if (!small && kind == Kind.Housing) RoofClutter(bi, poly, top, area);
+            if (kitted && kit != null) KitBuildings++;
         }
+
+        bool UsesKit(bool small, Kind kind) => !small && kind != Kind.Market;
+
+        // kit parts that cast shadows (overhangs and things standing out); wall panels, frames, glass do not (the shell does)
+        static bool KitCasts(string role) => role == "KSlab" || role == "KTrim" || role == "KBalPanel" || role == "KAwning" || role == "KAC"
+                                            || role == "KSolar" || role == "KTank" || role == "KTankBlack";
 
         enum Kind { Housing, School, Market }
 
@@ -1061,9 +1176,11 @@ namespace SariDolmus
         }
 
         /// <summary>Real shops whose point lies in front of this wall (within 16 m): bay index → (label, pharmacy).</summary>
-        List<(int bay, string label, bool pharmacy)> PoisOn(Vector2 p0, Vector2 t, Vector2 n, float len, float sp, bool facesStreet)
+        List<(int bay, string label, bool pharmacy)> PoisOn(Vector2 p0, Vector2 t, Vector2 n, float len, int bays, bool facesStreet)
         {
             List<(int, string, bool)> l = null;
+            if (bays < 1) return null;
+            float s0 = len / 2 - bays * Bay / 2;   // where bay 0 starts along the wall
             for (int i = 0; i < pois.Count; i++)
             {
                 if (poiUsed.Contains(i)) continue;
@@ -1073,7 +1190,7 @@ namespace SariDolmus
                 // OSM often puts the shop's point inside its building: take it on the street side wall (up to 20 m in)
                 if (outw < -3 && !(facesStreet && outw > -20)) continue;
                 poiUsed.Add(i);
-                (l ??= new List<(int, string, bool)>()).Add((Mathf.Clamp((int)(along / sp), 0, Mathf.Max(0, Mathf.FloorToInt(len / Bay) - 1)), pois[i].label, pois[i].pharmacy));
+                (l ??= new List<(int, string, bool)>()).Add((Mathf.Clamp(Mathf.FloorToInt((along - s0) / Bay), 0, bays - 1), pois[i].label, pois[i].pharmacy));
             }
             return l;
         }
@@ -1124,81 +1241,219 @@ namespace SariDolmus
                 return false;
             }
             bool facesStreet = FacesStreet((p0 + p1) / 2, n, out bool major);
-            var real = PoisOn(p0, t, n, len, sp, facesStreet);      // real shops of the map in front of / behind this wall
             if (kind == Kind.Market)
             {
-                if (real != null) RealShops += real.Count;   // the supermarket in its own building: the MARKET board
+                var realM = PoisOn(p0, t, n, len, bays, facesStreet);
+                if (realM != null) RealShops += realM.Count;   // the supermarket in its own building: the MARKET board
                 // supermarket / shop building: one tall glazed storey, the "MARKET" board is the name sign
                 for (int b = 0; b < bays; b++)
                 {
                     float u = -len / 2 + sp * (b + .5f);
                     batch.Box(P(u, 1.7f, .05f), rot, new Vector3(sp * .9f, 3.2f, .1f), shopFrame);
-                    if (facesStreet) batch.Add(MeshBatch.Quad, P(u, 1.7f, .106f), glassRot, new Vector3(sp * .82f, 3f, 1), Glass(0x8d9ba8), false);
+                    if (facesStreet) batch.Add(QuadLit, P(u, 1.7f, .106f), glassRot, new Vector3(sp * .82f, 3f, 1), Glass(0x8d9ba8), false);
                 }
                 WallQuad(p0, p1, 3.3f, top, wall, sp, 3.3f, true);
                 if (facesStreet && len > 8 && !marketSigned.Contains(bi)) { marketSigned.Add(bi); NameSign("MARKET", p0, p1, t, n, Kind.Market); }
                 return facesStreet;
             }
+            // Fixed-width bays (Bay = the kit's module width) centred on the wall; what no bay fits into is plain wall
+            // at both ends (the old layout stretched the bays to the wall instead; kit parts cannot stretch).
+            int kb = Mathf.Max(0, Mathf.FloorToInt((len - 2 * KitEnd) / Bay));
+            float u0 = -kb * Bay / 2;
+            float U(int b) => u0 + Bay * (b + .5f);
+            float endW = (len - kb * Bay) / 2;   // plain width at each end
+            var real = PoisOn(p0, t, n, len, kb, facesStreet);      // real shops of the map in front of / behind this wall
+            bool useKit = kit != null;
+            Matrix4x4 M(float u, float y, float sx = 1, float sy = 1) => Matrix4x4.TRS(P(u, y, 0), rot, new Vector3(sx, sy, 1));
+            void Part(string name, float u, float y, float sx = 1, float sy = 1, bool lit = false) { if (useKit) kit.Add(nearBatch, name, M(u, y, sx, sy), pal, castFor: KitCasts, lit: lit); }
+
+            Shell(p0, p1, len, top, wall, kb, floors);
             // shops line the main roads; on side streets only some blocks have them; a real shop opens one anyway
             bool street = kind == Kind.Housing && (real != null || facesStreet && (major || H(90) < .3f));
-            // ground floor: stone band; shops with signs on the street side
-            batch.Box(P(0, GF / 2, -.05f), rot, new Vector3(len + .12f, GF, .22f), stone);
-            batch.Box(P(0, GF + .07f, .02f), rot, new Vector3(len + .12f, .14f, .3f), sill);
-            for (int b = 0; b < bays; b++)
+            // the block's entrance: on its first street side, the bay nearest the middle without a real shop
+            int entrance = -1;
+            if (kind == Kind.Housing && facesStreet && !entranceDone.Contains(bi) && kb >= (street ? 2 : 1))
             {
-                float u = -len / 2 + sp * (b + .5f);
-                if (street)
+                for (int k = 0; k < kb && entrance < 0; k++)
                 {
-                    batch.Box(P(u, 1.45f, .07f), rot, new Vector3(sp * .84f, 2.7f, .1f), shopFrame);
-                    batch.Add(MeshBatch.Quad, P(u, 1.45f, .126f), glassRot, new Vector3(sp * .76f, 2.5f, 1), Glass(GlassCols[(int)(H(b) * GlassCols.Length) % GlassCols.Length]), false);
+                    int b = (kb - 1) / 2 + ((k & 1) == 0 ? k / 2 : -(k + 1) / 2);
+                    if (b < 0 || b >= kb) continue;
+                    bool isReal = false; if (real != null) foreach (var r in real) if (r.bay == b) isReal = true;
+                    if (!isReal) entrance = b;
+                }
+                if (entrance >= 0) entranceDone.Add(bi);
+            }
+
+            // ground floor: stone band (far) / stone parts (near); shops with signs on the street side
+            farBatch.Box(P(0, GF / 2, -.05f), rot, new Vector3(len + .12f, GF, .22f), stone);
+            farBatch.Box(P(0, GF + .07f, .02f), rot, new Vector3(len + .12f, .14f, .3f), sill);
+            Part("K_Band", 0, GF - .02f, len + .3f);
+            if (endW > .01f) { Part("P_Stone", -len / 2 + endW / 2, 0, endW, GF); Part("P_Stone", len / 2 - endW / 2, 0, endW, GF); }
+            for (int b = 0; b < kb; b++)
+            {
+                float u = U(b);
+                if (b == entrance)
+                {
+                    farBatch.Box(P(u, 1.4f, .07f), rot, new Vector3(1.7f, 2.8f, .1f), shopFrame);
+                    farBatch.Box(P(u, 1.25f, .13f), rot, new Vector3(1.4f, 2.5f, .02f), doorMats[0] ?? shopFrame);
+                    Part("G_Entrance", u, 0, lit: true);
+                    Entrances++;
+                }
+                else if (street)
+                {
+                    var shopGlass = Glass(GlassCols[(int)(H(b) * GlassCols.Length) % GlassCols.Length]);
+                    farBatch.Box(P(u, 1.45f, .07f), rot, new Vector3(Bay * .84f, 2.7f, .1f), shopFrame);
+                    bool shut = H(43 + b) < .16f, shopLit = !shut && H(44 + b) < .8f;   // most shops lit in the evening
+                    farBatch.Add(shopLit ? QuadLit : QuadDark, P(u, 1.45f, .126f), glassRot, new Vector3(Bay * .76f, 2.5f, 1), shopGlass, false);
                     string realLabel = null; bool pharmacy = false;
                     if (real != null) foreach (var r in real) if (r.bay == b) { realLabel = r.label; pharmacy = r.pharmacy; }
                     int sc = pharmacy ? 0xf0f0f0 : SignCols[(int)(H(20 + b) * SignCols.Length) % SignCols.Length];
-                    batch.Box(P(u, 3.25f, .1f), rot, new Vector3(sp * .86f, .55f, .16f), MatLib.Flat(MatLib.Hex(sc), .55f));
+                    var signM = MatLib.Flat(MatLib.Hex(sc), .55f);
+                    farBatch.Box(P(u, 3.25f, .1f), rot, new Vector3(Bay * .86f, .55f, .16f), signM);
                     if (realLabel != null) CityBuilder.ShopSignNames[CityBuilder.ShopSigns.Count] = realLabel;
-                    CityBuilder.ShopSigns.Add((P(u, 3.25f, .18f), rot, sp * .86f, sc));
-                    if (pharmacy) PharmacySign(P(u + sp * .45f, 3.1f, .75f), t, n);
-                    else if (H(40 + b) < .3f) batch.Box(P(u, 2.85f, .72f), rot * Quaternion.Euler(10f, 0, 0), new Vector3(sp * .8f, .08f, 1.4f), MatLib.Flat(MatLib.Hex(SignCols[(int)(H(41 + b) * SignCols.Length) % SignCols.Length]), .2f));
+                    CityBuilder.ShopSigns.Add((P(u, 3.25f, .18f), rot, Bay * .86f, sc));
+                    bool awning = !pharmacy && H(40 + b) < .3f;
+                    var awnM = MatLib.Flat(MatLib.Hex(SignCols[(int)(H(41 + b) * SignCols.Length) % SignCols.Length]), .2f);
+                    if (pharmacy) PharmacySign(P(u - Bay * .45f, 3.1f, .75f), t, n);
+                    else if (awning) farBatch.Box(P(u, 2.85f, .72f), rot * Quaternion.Euler(10f, 0, 0), new Vector3(Bay * .8f, .08f, 1.4f), awnM);
+                    if (useKit)
+                    {
+                        pal["KShopPane"] = shopGlass; pal["KSign"] = signM; pal["KAwning"] = awnM;
+                        Part("G_Shop", u, 0, lit: shopLit); Part("X_Sign", u, 0);
+                        if (awning) Part("X_Awning", u, 0);
+                        else if (realLabel == null && shut) { Part("X_Kepenk", u, 0); Kepenks++; }   // closed for the day
+                    }
                     if (realLabel != null) RealShops++;
                 }
                 else
                 {
                     // the stone band's face is at +.06 (centre -.05, depth .22): the glass used to sit exactly on it and
                     // z-fought (ground-floor windows flickering, 2026-11-29); the frame was buried inside the stone
-                    batch.Box(P(u, 1.9f, .08f), rot, new Vector3(1.36f, 1.46f, .04f), sill, false, true);   // proud frame .06–.10
-                    batch.Add(MeshBatch.Quad, P(u, 1.9f, .106f), glassRot, new Vector3(1.2f, 1.3f, 1), glass, false);
+                    farBatch.Box(P(u, 1.9f, .08f), rot, new Vector3(1.36f, 1.46f, .04f), sill, false, true);   // proud frame .06–.10
+                    bool gl = WindowLit(H(79 + b * 16));
+                    farBatch.Add(gl ? QuadLit : QuadDark, P(u, 1.9f, .106f), glassRot, new Vector3(1.2f, 1.3f, 1), glass, false);
+                    Part("G_Window", u, 0, lit: gl);
                 }
             }
-            // upper floors: textured wall (frame + sill painted per bay/floor) and a glass pane per window
-            WallQuad(p0, p1, GF, top - .6f, wall, sp, GF, false);
+            // upper floors: windows (far: a glass pane on the shell's painted window; near: recessed kit windows)
             bool balcCol = balStyle < .7f && len > 6;
-            for (int b = 0; b < bays; b++)
+            string rail = balStyle < .35f ? "X_RailSolid" : balStyle < .55f ? "X_RailGlass" : "X_RailIron";
+            for (int fl = 0; fl < floors; fl++)
             {
-                float u = -len / 2 + sp * (b + .5f);
-                bool bal = balcCol && (bays < 3 || b % 2 == 1);
+                float fy = GF + fl * FH;
+                if (endW > .01f) { Part("P_Wall", -len / 2 + endW / 2, fy, endW, FH); Part("P_Wall", len / 2 - endW / 2, fy, endW, FH); }
+            }
+            for (int b = 0; b < kb; b++)
+            {
+                float u = U(b);
+                bool bal = balcCol && (kb < 3 || b % 2 == 1);
                 for (int fl = 0; fl < floors; fl++)
                 {
                     float fy = GF + fl * FH;
-                    batch.Add(MeshBatch.Quad, P(u, fy + FH * .58f, .012f), glassRot, new Vector3(sp * .38f, FH * .48f, 1), glass, false);
                     Windows++;
-                    if (H(60 + b * 16 + fl) < .1f) batch.Box(P(u + sp * .36f, fy + FH * .45f, .18f), rot, new Vector3(.8f, .55f, .34f), acM, true, true);
-                    if (!bal) continue;
-                    float bw = sp * .88f;
-                    batch.Box(P(u, fy + .02f, .62f), rot, new Vector3(bw, .18f, 1.24f), slab);
+                    float h = H(60 + b * 16 + fl);
+                    // lit at night: a third of the windows, never one behind a fully closed shutter (h > .86 below)
+                    bool lit = WindowLit(H(80 + b * 16 + fl)) && !(h >= .1f && h > .86f);
+                    if (!bal)
+                    {
+                        farBatch.Add(lit ? QuadLit : QuadDark, P(u, fy + FH * .58f, .012f), glassRot, new Vector3(Bay * .38f, FH * .48f, 1), glass, false);
+                        if (h < .1f)
+                        {   // AC outdoor unit: the kit puts it at x +1.18 in the part's frame, which is −t along the wall
+                            farBatch.Box(P(u - 1.18f, fy + 1.43f, .27f), rot, new Vector3(.76f, .54f, .3f), acM, true, true);
+                            Part("U_Window", u, fy, lit: lit); Part("X_AC", u, fy);
+                        }
+                        else
+                        {
+                            Part("U_Window", u, fy, lit: lit);
+                            if (h > .86f) Part("X_ShutterClosed", u, fy);
+                            else if (h > .68f) Part("X_Shutter", u, fy);
+                        }
+                        continue;
+                    }
+                    float bw = Bay * .88f;
+                    farBatch.Box(P(u, fy + .02f, .62f), rot, new Vector3(bw, .18f, 1.24f), slab);
                     if (balStyle < .35f)
                     {
-                        batch.Box(P(u, fy + .6f, 1.2f), rot, new Vector3(bw, 1f, .1f), SolidPanel(wall));
+                        farBatch.Box(P(u, fy + .6f, 1.2f), rot, new Vector3(bw, 1f, .1f), SolidPanel(wall));
                     }
                     else
                     {
-                        batch.Box(P(u, fy + 1.13f, 1.22f), rot, new Vector3(bw, .05f, .07f), frame, true, true);
-                        batch.Box(P(u, fy + .62f, 1.22f), rot, new Vector3(bw, .95f, .02f), Glass(0x9fb6c8));
+                        farBatch.Box(P(u, fy + 1.13f, 1.22f), rot, new Vector3(bw, .05f, .07f), frame, true, true);
+                        farBatch.Box(P(u, fy + .62f, 1.22f), rot, new Vector3(bw, .95f, .02f), Glass(0x9fb6c8));
                     }
+                    Part("U_Balcony", u, fy, lit: lit); Part(rail, u, fy);
                     CityBuilder.Balconies.Add((P(u, fy + .11f, 1.22f), rot, bw, balStyle < .35f));
                     BalconyCount++;
                 }
             }
             return facesStreet;
+        }
+
+        const float KitEnd = .3f;   // at least this much plain wall at each end of a wall (room for the corner pilaster)
+        readonly HashSet<int> entranceDone = new HashSet<int>();
+        /// <summary>Tests: apartment entrances and closed shop shutters (kepenk) laid out.</summary>
+        public int Entrances, Kepenks;
+
+        /// <summary>
+        /// The building's shell wall (always drawn, the skyline and what far buildings show): the facade texture with a
+        /// painted window per bay and floor over the bays, plain plaster (the texture's window-free strip) at the
+        /// ends, under the first floor and over the last one. The kit parts stand 0.12 m in front of it near the camera.
+        /// </summary>
+        void Shell(Vector2 p0, Vector2 p1, float len, float top, Material m, int bays, int floors)
+        {
+            var t = (p1 - p0) / len;
+            if (bays == 0) { PlainQuad(p0, p1, 0, top, m); return; }
+            float sa = len / 2 - bays * Bay / 2, sb = len / 2 + bays * Bay / 2;
+            Vector2 A = p0 + t * sa, B = p0 + t * sb;
+            if (sa > .01f) { PlainQuad(p0, A, 0, top, m); PlainQuad(B, p1, 0, top, m); }
+            PlainQuad(A, B, 0, GF, m);
+            PlainQuad(A, B, top - .6f, top, m);
+            // seen from outside: p0 is on the left
+            float y1 = top - .6f;
+            cells.Quad(m, V(A, GF), V(A, y1), V(B, y1), V(B, GF), new Vector2(0, 0), new Vector2(0, floors), new Vector2(bays, floors), new Vector2(bays, 0), true);
+        }
+
+        /// <summary>Wall without windows: the facade texture's plain strip (u .03–.25) stretched over it.</summary>
+        void PlainQuad(Vector2 a, Vector2 b, float y0, float y1, Material m)
+        {
+            cells.Quad(m, V(a, y0), V(a, y1), V(b, y1), V(b, y0), new Vector2(.03f, y0 / FH), new Vector2(.03f, y1 / FH), new Vector2(.25f, y1 / FH), new Vector2(.25f, y0 / FH), true);
+        }
+
+        /// <summary>The kit materials of building bi (its plaster, glass, frames, shutters…); per-bay ones are set by Facade.</summary>
+        void SetPalette(int bi, Material wall, int glassHex, Kind kind)
+        {
+            float H(int k) => MatLib.Hash(bi, k, 6363);
+            pal ??= new Kit.Palette(kit, frameWhite);
+            int wi = System.Array.IndexOf(wallMats, wall);
+            if (kind == Kind.School && plainSchool == null)
+            {
+                plainSchool = MatLib.Make(Color.white, .05f, 0f, PlainTexture(MatLib.Hex(0xe9b25a), 11)); plainSchool.name = "PlasterKitSchool";
+            }
+            pal["KWall"] = wi >= 0 ? plainMats[wi] : plainSchool;
+            pal["KStone"] = kitStone;
+            pal["KPane"] = Glass(glassHex);
+            pal["KFrame"] = H(1) < .75f ? frameWhite : frame;       // white PVC mostly, some anthracite aluminium
+            pal["KSill"] = sill;
+            pal["KTrim"] = SolidPanel(wall);
+            pal["KShutter"] = shutterMats[(int)(H(2) * 3) % 3];
+            pal["KRail"] = frame;
+            pal["KSlab"] = slab;
+            pal["KBalPanel"] = SolidPanel(wall);
+            pal["KBalGlass"] = Glass(0x9fb6c8);
+            pal["KAC"] = acM;
+            pal["KDark"] = darkM;
+            pal["KMetal"] = metalM;
+            pal["KShopFrame"] = shopFrame;
+            pal["KShopPane"] = Glass(0x8d9ba8);
+            pal["KSign"] = MatLib.Flat(MatLib.Hex(SignCols[0]), .55f);
+            pal["KAwning"] = pal["KSign"];
+            pal["KKepenk"] = kepenkM;
+            pal["KDoor"] = doorMats[(int)(H(3) * 3) % 3];
+            pal["KBlue"] = blueM;
+            pal["KRoof"] = roof;
+            pal["KSolar"] = solarM;
+            pal["KTank"] = tankM;
+            pal["KTankBlack"] = tankBlackM;
         }
 
         readonly HashSet<int> marketSigned = new HashSet<int>();
@@ -1227,20 +1482,48 @@ namespace SariDolmus
             cells.Quad(m, V(p0, y0), V(p0, y1), V(p1, y1), V(p1, y0), new Vector2(0, v0), new Vector2(0, v1), new Vector2(u1, v1), new Vector2(u1, v0), true);
         }
 
-        void RoofClutter(int bi, Vector2[] poly, float top)
+        void RoofClutter(int bi, Vector2[] poly, float top, float area)
         {
             var c = Vector2.zero; foreach (var p in poly) c += p; c /= poly.Length;
             var solar = MatLib.Flat(MatLib.Hex(0x1f3550), .85f, .5f);
             var tank = MatLib.Flat(MatLib.Hex(0xeeeeee), .6f, .3f);
+            var south = Quaternion.Euler(0, 180, 0);   // all solar heaters face south
+            // near: a stair / lift housing on bigger roofs (where a 4 x 4.4 m square around the centre fits)
+            bool house = false;
+            if (kit != null && area > 140 && MatLib.Hash(bi, 29, 4242) < .7f)
+            {
+                house = true;
+                foreach (var d in new[] { new Vector2(-2, -2.2f), new Vector2(2, -2.2f), new Vector2(2, 2.2f), new Vector2(-2, 2.2f) })
+                    if (!RoadNet.Inside(poly, c + d)) house = false;
+                if (house) kit.Add(nearBatch, "R_Penthouse", Matrix4x4.TRS(new Vector3(c.x, top, c.y), Quaternion.identity, Vector3.one), pal, castFor: KitCasts);
+            }
             int n = 2 + (int)(MatLib.Hash(bi, 30, 4242) * 4);
             for (int k = 0; k < n; k++)
             {
                 var p = c + new Vector2(MatLib.Hash(bi, 31 + k, 4242) - .5f, MatLib.Hash(bi, 41 + k, 4242) - .5f) * 10f;
                 if (!RoadNet.Inside(poly, p)) continue;
-                var r = Quaternion.Euler(0, 180, 0);   // all solar heaters face south
-                batch.Box(new Vector3(p.x, top + .9f, p.y), r * Quaternion.Euler(-34f, 0, 0), new Vector3(1.1f, .06f, 2), solar, true, true);
-                batch.Add(MeshBatch.Cyl, new Vector3(p.x, top + 1.6f, p.y + 1.1f), Quaternion.Euler(0, 0, 90), new Vector3(1f, .6f, 1f), tank, true, true);
+                farBatch.Box(new Vector3(p.x, top + .9f, p.y), south * Quaternion.Euler(-34f, 0, 0), new Vector3(1.1f, .06f, 2), solar, true, true);
+                farBatch.Add(MeshBatch.Cyl, new Vector3(p.x, top + 1.6f, p.y + 1.1f), Quaternion.Euler(0, 0, 90), new Vector3(1f, .6f, 1f), tank, true, true);
+                if (kit == null) continue;
+                if (house && Mathf.Abs(p.x - c.x) < 3.4f && Mathf.Abs(p.y - c.y) < 3.6f) continue;   // inside the housing
+                float h = MatLib.Hash(bi, 51 + k, 4242);
+                string part = h < .62f ? "R_Solar" : h < .86f ? "R_Tank" : "R_Antenna";
+                var rot = part == "R_Solar" ? south : Quaternion.Euler(0, h * 720f, 0);
+                kit.Add(nearBatch, part, Matrix4x4.TRS(new Vector3(p.x, top, p.y), rot, Vector3.one), pal, castFor: KitCasts);
             }
+            // near: a terrace railing on the parapet of some roofs (2 m segments)
+            if (kit != null && MatLib.Hash(bi, 28, 4242) < .3f)
+                for (int i = 0; i < poly.Length; i++)
+                {
+                    Vector2 a = poly[i], b = poly[(i + 1) % poly.Length]; float len = (b - a).magnitude; if (len < 1.5f) continue;
+                    var t = (b - a) / len; var nn = RoadNet.Right(t); var rot = Quaternion.LookRotation(new Vector3(nn.x, 0, nn.y));
+                    int segs = Mathf.Max(1, Mathf.RoundToInt(len / 2f)); float sl = len / segs;
+                    for (int s = 0; s < segs; s++)
+                    {
+                        var q = a + t * (sl * (s + .5f));
+                        kit.Add(nearBatch, "R_Rail", Matrix4x4.TRS(new Vector3(q.x, top + .56f, q.y), rot, new Vector3(sl / 2f, 1, 1)), pal);
+                    }
+                }
         }
 
         // ---------- trees and lamps ----------
@@ -1273,6 +1556,7 @@ namespace SariDolmus
             // street trees on the sidewalks (palms on the boulevard), lamps on the kerb
             var pole = MatLib.Flat(MatLib.Hex(0x3b4048), .6f, .5f);
             var lampM = MatLib.Emissive(Color.white, MatLib.Hex(0xfff3c8), .4f);
+            StreetKit.Set("KLampLens", lampM);
             foreach (var e in Net.Edges)
             {
                 float s0 = Net.Nodes[e.a].radius + 8, s1 = e.len - Net.Nodes[e.b].radius - 8;
@@ -1299,9 +1583,12 @@ namespace SariDolmus
                         if (InsideBuilding(at) || OnCarriageway(at) || OnAsphalt(at, .3f)) continue;   // a lamp once stood in the middle of a road
                         var basePos = new Vector3(at.x, Kerb, at.y);
                         var head = basePos + Vector3.up * 6.6f - new Vector3(r.x, 0, r.y) * 1.2f;
-                        batch.Add(MeshBatch.Cyl, basePos + Vector3.up * 3.3f, Quaternion.identity, new Vector3(.16f, 3.3f, .16f), pole);
-                        batch.Box((basePos + Vector3.up * 6.6f + head) / 2, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.08f, .08f, 1.25f), pole);
-                        batch.Box(head - Vector3.up * .05f, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.32f, .14f, .7f), lampM);
+                        // far / Düşük: the old pole and boxes; near: the Blender lamp (swan-neck arm, LED head)
+                        farBatch.Add(MeshBatch.Cyl, basePos + Vector3.up * 3.3f, Quaternion.identity, new Vector3(.16f, 3.3f, .16f), pole);
+                        farBatch.Box((basePos + Vector3.up * 6.6f + head) / 2, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.08f, .08f, 1.25f), pole);
+                        farBatch.Box(head - Vector3.up * .05f, Quaternion.LookRotation(new Vector3(r.x, 0, r.y)), new Vector3(.32f, .14f, .7f), lampM);
+                        StreetKit.Add(nearBatch, "Lamp", basePos, Quaternion.LookRotation(new Vector3(-r.x, 0, -r.y)));
+                        lampSpots.Add((at, r, e.Major));
                         CityBuilder.StreetLamps.Add(head - Vector3.up * .2f);
                         CamObstacles.Segments.Add((new Vector3(at.x, 0, at.y), basePos + Vector3.up * 6.8f, .55f));
                         CamObstacles.Segments.Add((basePos + Vector3.up * 6.6f, head, .6f));
@@ -1329,6 +1616,105 @@ namespace SariDolmus
         }
 
         bool InsideBuilding(Vector2 p) => buildingGrid.Inside(p);
+
+        readonly List<(Vector2 at, Vector2 r, bool major)> lampSpots = new List<(Vector2, Vector2, bool)>();
+
+        /// <summary>
+        /// Street dressing from the Blender kit that the code-built street never had (near band only, so Düşük and
+        /// the far distance stay as before): litter bins by some lamps, benches along the park edges, a pedestrian
+        /// crossing sign before every zebra on the right-hand kerb, concrete electricity poles with three wires along
+        /// side streets. Placement by MatLib.Hash, never Rng; nothing on asphalt, in a building or a turning circle.
+        /// </summary>
+        void StreetDressing()
+        {
+            if (StreetKit.K == null) return;
+            // always there (no old version to stand in), on the detail layer (Orta 80 m, Düşük 45 m); own root so
+            // tests can switch it off with the rest of the kit (StreetKit.TestOff)
+            var root = new GameObject("StreetDressing"); root.transform.SetParent(transform, false);
+            StreetKit.DressRoot = root;
+            var dress = new MeshBatch { Lazy = Game.OsmBig };
+            bool Free(Vector2 p, float pad) => !InsideBuilding(p) && !OnCarriageway(p) && !OnAsphalt(p, pad) && !InTurningCircle(p);
+            // bins: beside a quarter of the lamps, 1.3 m along the kerb
+            for (int i = 0; i < lampSpots.Count; i++)
+            {
+                var (at, r, major) = lampSpots[i];
+                if (MatLib.Hash(i, 1, 9301) > .25f) continue;
+                var along = new Vector2(-r.y, r.x);
+                var p = at + along * 1.3f + r * .15f;
+                if (!Free(p, .3f)) continue;
+                StreetKit.Add(dress, "Bin", V(p, Kerb), Quaternion.LookRotation(new Vector3(-r.x, 0, -r.y)), detail: true);
+                CamObstacles.Segments.Add((V(p, 0), V(p, 1.1f), .3f));
+                StreetKit.Bins++;
+            }
+            // benches: along the park edges, facing into the park
+            foreach (var poly in parkPolys)
+            {
+                bool ccw = RoadNet.SignedArea(poly) > 0;
+                for (int i = 0; i < poly.Length; i++)
+                {
+                    Vector2 a = poly[i], b = poly[(i + 1) % poly.Length]; float len = (b - a).magnitude; if (len < 8) continue;
+                    var t = (b - a) / len; var inward = ccw ? -RoadNet.Right(t) : RoadNet.Right(t);
+                    for (float s = 6; s < len - 4; s += 22)
+                    {
+                        if (MatLib.Hash(Mathf.RoundToInt(a.x + t.x * s), Mathf.RoundToInt(a.y + t.y * s), 9302) > .5f) continue;
+                        var p = a + t * s + inward * 1.6f;
+                        if (!RoadNet.Inside(poly, p) || !Free(p, 1f)) continue;
+                        // the bench's front (+z) faces into the park, its back to the street
+                        StreetKit.Add(dress, "Bench", V(p, .04f), Quaternion.LookRotation(new Vector3(inward.x, 0, inward.y)), detail: true);
+                        StreetKit.Benches++;
+                    }
+                }
+            }
+            // crossing signs: before each zebra, on the right-hand kerb of both approaches, facing the drivers
+            foreach (var (zp, zt, w) in Zebras)
+                for (int d = -1; d <= 1; d += 2)
+                {
+                    var dir = zt * d;                                   // traffic heading along dir drives on its right
+                    var p = zp + RoadNet.Right(dir) * (w / 2 + .45f) - dir * 2.2f;
+                    if (!Free(p, .2f)) continue;
+                    StreetKit.Add(dress, "Sign_Crossing", V(p, Kerb), Quaternion.LookRotation(new Vector3(-dir.x, 0, -dir.y)), detail: true);
+                    CamObstacles.Segments.Add((V(p, 0), V(p, 3f), .3f));
+                    StreetKit.CrossingSigns++;
+                }
+            // electricity poles: side streets, left kerb (lamps alternate sides there), every ~36 m, wires between them
+            var wireM = MatLib.Flat(MatLib.Hex(0x1a1b1d), .3f);
+            foreach (var e in Net.Edges)
+            {
+                if (e.Major || e.len < 60) continue;
+                float s0 = Net.Nodes[e.a].radius + 10, s1 = e.len - Net.Nodes[e.b].radius - 10;
+                Vector3? last = null;
+                for (float s = s0; s <= s1; s += 36)
+                {
+                    var p0 = RoadNet.PointAt(e, s, out var t); var r = -RoadNet.Right(t);
+                    var p = p0 + r * (e.width / 2 + 1.9f);
+                    if (!Free(p, .4f) || InsideBuilding(p + r * .6f)) { last = null; continue; }
+                    var basePos = V(p, Kerb);
+                    StreetKit.Add(dress, "PowerPole", basePos, Quaternion.LookRotation(new Vector3(t.x, 0, t.y)), detail: true);
+                    CamObstacles.Segments.Add((V(p, 0), V(p, 9f), .4f));
+                    StreetKit.Poles++;
+                    // three wires from the insulators (cross-arm across the street: x = ±0.75, 0) to the last pole, sagging 0.4 m
+                    var across = new Vector3(r.x, 0, r.y);
+                    if (last.HasValue)
+                        foreach (float x in new[] { -.75f, 0f, .75f })
+                        {
+                            // the cross-arm runs along the pole's local x = up × t = -right(t) … the street side
+                            var a = last.Value + Vector3.up * 8.6f - across * x; var b = basePos + Vector3.up * 8.6f - across * x;
+                            var m = (a + b) / 2 + Vector3.down * .4f;
+                            foreach (var (u, v) in new[] { (a, m), (m, b) })
+                            {
+                                float l = (v - u).magnitude;
+                                dress.Box((u + v) / 2, Quaternion.LookRotation(v - u), new Vector3(.025f, .025f, l), wireM, false, true);
+                            }
+                            StreetKit.Wires++;
+                        }
+                    last = basePos;
+                }
+            }
+            dress.Flush(root.transform, "Dress");
+        }
+
+        /// <summary>Free ground for a street object: not in a building, on asphalt or in a turning circle.</summary>
+        public bool FreeSpot(Vector2 p, float pad) => !InsideBuilding(p) && !OnCarriageway(p) && !OnAsphalt(p, pad) && !InTurningCircle(p);
 
         // ---------- parked cars ----------
         readonly List<(Vector2 p, float r)> reserved = new List<(Vector2, float)>();

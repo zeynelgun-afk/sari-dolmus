@@ -25,6 +25,14 @@ namespace SariDolmus
         public static readonly string[] ModeNames = { "Otomatik (en yüksekten başlar)", "Yüksek", "Orta", "Düşük" };
         /// <summary>Street lamps further than this from the camera keep their light off (Atmosphere).</summary>
         public static float LampLightRadius => Current == Level.Dusuk ? 35f : Current == Level.Orta ? 70f : 120f;
+        /// <summary>
+        /// How far from the camera buildings show the Blender kit (recessed windows, balconies, shop fronts; LazyCells
+        /// near band); beyond it the old flat stand-ins. Düşük keeps the old look everywhere.
+        /// </summary>
+        // paired A/B on the Radeon 890M (2026-12-07): 150 m cost ~+0.9 ms GPU (5–9 %), 110 m ~+0.8 ms; 90 / 50 m for the 5 % budget
+        public static float KitRadius => Current == Level.Dusuk ? 0f : Current == Level.Orta ? 50f : 90f;
+        /// <summary>Pedestrians within this distance show the Blender-baked character instead of the primitive figure.</summary>
+        public static float PeopleRadius => Current == Level.Dusuk ? 0f : Current == Level.Orta ? 25f : 40f;
         /// <summary>Draw distance of the small "detail" layer (FarCull; Camera.layerCullDistances alone is ignored by the
         /// GPU Resident Drawer). Yüksek: no limit of its own, only the fog (FarCull). Tests may override it.</summary>
         public static float DetailCullDistance => TestDetailCull > 0 ? TestDetailCull : Current == Level.Dusuk ? 45f : Current == Level.Orta ? 80f : float.MaxValue;

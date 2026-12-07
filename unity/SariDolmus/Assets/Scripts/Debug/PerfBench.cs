@@ -126,7 +126,7 @@ namespace SariDolmus
                             yield return PerfMeasure(v.name, "~base" + tag, 1.5f);
                             t.on(); yield return RealWait(t.settle);
                             yield return PerfMeasure(v.name, t.name + tag, 1.5f);
-                            t.off(); yield return RealWait(.4f);
+                            t.off(); yield return RealWait(Mathf.Max(.4f, t.settle));   // LazyCells swaps back within its budget
                         }
                     }
                     Game.TestFreeze = false; yield return RealWait(.3f);
@@ -261,6 +261,14 @@ namespace SariDolmus
             bool cab = v.mode == CameraRig.Interior;
             bool full = v.name == "street2" || v.name == "cab" || v.name == "junction";
 
+            if (LazyCells.Instance != null)
+            {   // the Blender kits (buildings, street furniture) off: every cell shows its far band, the extra dressing hidden
+                Gpu("KIT OFF (old buildings, street, people)", () => { LazyCells.KitOff = true; StreetKit.TestOff(true); Person.ModelsOff = true; }, () => { LazyCells.KitOff = false; StreetKit.TestOff(false); Person.ModelsOff = false; }, 3f);
+                Cpu("KIT OFF (old buildings, street, people), running", () => { LazyCells.KitOff = true; StreetKit.TestOff(true); Person.ModelsOff = true; }, () => { LazyCells.KitOff = false; StreetKit.TestOff(false); Person.ModelsOff = false; }, 3f);
+                Gpu("building kit off only", () => LazyCells.KitOff = true, () => LazyCells.KitOff = false, 3f);
+                Gpu("people models off", () => Person.ModelsOff = true, () => Person.ModelsOff = false, 1f);
+                Cpu("people models off, running", () => Person.ModelsOff = true, () => Person.ModelsOff = false, 1f);
+            }
             if (LazyCells.Instance != null)
             {   // whole-neighbourhood map: every detail cell built (as without LazyCells) vs only those near the camera
                 Gpu("lazy cells off (all built)", () => LazyCells.Enabled = false, () => LazyCells.Enabled = true, 4f);

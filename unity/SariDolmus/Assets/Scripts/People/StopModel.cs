@@ -33,49 +33,85 @@ namespace SariDolmus
             adC = MatLib.Emissive(MatLib.Hex(0xf2b500), MatLib.Hex(0xf2b500), .5f);
         }
 
-        public static void Build(MeshBatch mb, Transform parent, Mission.Stop s, string route, int seed)
+        /// <param name="far">shelter and sign as boxes (LazyCells far band; everything without the kit)</param>
+        /// <param name="near">the Blender shelter (StreetKit "BusStop", near band), when the street kit is in use</param>
+        public static void Build(MeshBatch mb, MeshBatch far, MeshBatch near, Transform parent, Mission.Stop s, string route, int seed)
         {
             Mats();
+            var ad = seed % 3 == 0 ? adA : seed % 3 == 1 ? adB : adC;
             var T = new Vector3(s.fz, 0, -s.fx);      // along the kerb = travel direction (kerb on the right)
             var F = new Vector3(s.fx, 0, s.fz);       // sidewalk → road
             var o = new Vector3(s.sx, .2f, s.sz);
             var rot = Quaternion.LookRotation(F);     // local x = T, local z = F
             Vector3 L(float x, float y, float z) => o + T * x + Vector3.up * y + F * z;
-            void Box(float x, float y, float z, float sx, float sy, float sz, Material m, bool shadow = true) => mb.Add(MeshBatch.Cube, L(x, y, z), rot, new Vector3(sx, sy, sz), m, shadow, true);
+            void Box(float x, float y, float z, float sx, float sy, float sz, Material m, bool shadow = true) => far.Add(MeshBatch.Cube, L(x, y, z), rot, new Vector3(sx, sy, sz), m, shadow, true);
+            void Paint(float x, float y, float z, float sx, float sy, float sz, Material m) => mb.Add(MeshBatch.Cube, L(x, y, z), rot, new Vector3(sx, sy, sz), m, false, true);
+            if (near != null && StreetKit.K != null)
+            {
+                StreetKit.Set("KPost", post); StreetKit.Set("KRoofM", roofM); StreetKit.Set("KBlue", blue); StreetKit.Set("KStopGlass", glassM);
+                StreetKit.Set("KWood", wood); StreetKit.Set("KBin", bin); StreetKit.Set("KAdLight", adLight); StreetKit.Set("KAd", ad); StreetKit.Set("KWhite", white);
+                StreetKit.Add(near, "BusStop", o, rot, null, true);
+                if (route != null) StreetKit.Add(near, "BusStopRoute", o, rot, null, true);
+                StreetKit.Set("KPost", MatLib.Flat(MatLib.Hex(0x3b4048), .45f, .6f));
+            }
 
             // shelter (x .4 … 4.0, back at z −1.3)
             foreach (float x in new[] { .45f, 2.2f, 3.95f }) Box(x, 1.2f, -1.3f, .08f, 2.4f, .08f, post);
-            mb.Add(MeshBatch.Cube, L(2.2f, 2.45f, -.5f), rot * Quaternion.Euler(-4, 0, 0), new Vector3(3.8f, .08f, 1.8f), roofM, true, false);
+            far.Add(MeshBatch.Cube, L(2.2f, 2.45f, -.5f), rot * Quaternion.Euler(-4, 0, 0), new Vector3(3.8f, .08f, 1.8f), roofM, true, false);
             Box(2.2f, 2.33f, .4f, 3.8f, .28f, .06f, blue);                             // name strip
             foreach (float x in new[] { 1.32f, 3.08f }) Box(x, 1.3f, -1.32f, 1.7f, 1.9f, .02f, glassM, false);
             Box(.45f, 1.3f, -.7f, .02f, 1.9f, 1.15f, glassM, false);                    // side glass
             Box(3.98f, 1.25f, -.7f, .14f, 1.9f, 1.25f, post);                          // citylight frame
             Box(3.98f, 1.25f, -.7f, .16f, 1.7f, 1.1f, adLight, false);
-            var ad = seed % 3 == 0 ? adA : seed % 3 == 1 ? adB : adC;
             foreach (int sd in new[] { -1, 1 }) Box(3.98f + sd * .085f, 1.1f, -.7f, .01f, .9f, .8f, ad, false);
             Box(2.2f, .45f, -1.05f, 2.2f, .05f, .42f, wood);                           // bench
             Box(2.2f, .75f, -1.25f, 2.2f, .35f, .04f, wood);
             foreach (float x in new[] { 1.3f, 3.1f }) Box(x, .22f, -1.05f, .06f, .44f, .36f, post);
-            mb.Add(MeshBatch.Cyl, L(-1.1f, .35f, -.6f), rot, new Vector3(.36f, .35f, .36f), bin, true, true);   // bin
+            far.Add(MeshBatch.Cyl, L(-1.1f, .35f, -.6f), rot, new Vector3(.36f, .35f, .36f), bin, true, true);   // bin
 
             // sign pole near the kerb, the board facing oncoming traffic (−x)
             Box(-.4f, 1.35f, .9f, .08f, 2.7f, .08f, post);
             var boardRot = Quaternion.LookRotation(-T);
-            mb.Add(MeshBatch.Cube, L(-.4f, 2.55f, .9f), boardRot, new Vector3(.6f, .5f, .04f), blue, true, true);
+            far.Add(MeshBatch.Cube, L(-.4f, 2.55f, .9f), boardRot, new Vector3(.6f, .5f, .04f), blue, true, true);
             Label(parent, "DURAK", L(-.4f - .03f, 2.55f, .9f), T, .05f, Color.white);   // readable for drivers coming along +x
             if (route != null)
             {
-                mb.Add(MeshBatch.Cube, L(-.4f, 2.12f, .9f), boardRot, new Vector3(.6f, .24f, .03f), white, true, true);
+                far.Add(MeshBatch.Cube, L(-.4f, 2.12f, .9f), boardRot, new Vector3(.6f, .24f, .03f), white, true, true);
                 Label(parent, route, L(-.4f - .03f, 2.12f, .9f), T, .028f, MatLib.Hex(0xc0281e));
             }
             // the stop's name on the strip, readable from the road
             if (!string.IsNullOrEmpty(s.name)) Label(parent, s.name.ToUpper(new System.Globalization.CultureInfo("tr-TR")), L(2.2f, 2.33f, .44f), -F, Mathf.Min(.03f, 3.4f / (4.35f * s.name.Length)), Color.white);
 
             // yellow kerb, the stopping box in the kerb lane, "DURAK" on the road for the approaching driver
-            Box(1f, .005f, 1.33f, 14f, .03f, .16f, yellow, false);
+            Paint(1f, .005f, 1.33f, 14f, .03f, .16f, yellow);
             float ry = -.165f;                                                          // road paint, 3.5 cm above the asphalt
-            foreach (float z in new[] { 1.55f, 4.35f }) Box(1f, ry, z, 14f, .01f, .12f, yellow, false);
-            foreach (float x in new[] { -6f, 8f }) Box(x, ry, 2.95f, .12f, .01f, 2.9f, yellow, false);
+            foreach (float z in new[] { 1.55f, 4.35f }) Paint(1f, ry, z, 14f, .01f, .12f, yellow);
+            foreach (float x in new[] { -6f, 8f }) Paint(x, ry, 2.95f, .12f, .01f, 2.9f, yellow);
+
+            // a büfe (kiosk) beside some stops on the whole-neighbourhood map, where the pavement behind is free
+            if (near != null && StreetKit.K != null && StreetKit.DressRoot != null && OsmCity.Current != null && MatLib.Hash(seed, 7, 5353) < .14f)
+            {
+                var kc = L(7.6f, 0, -1.4f); bool free = true;
+                foreach (var (dx, dz) in new[] { (-1.4f, -1.1f), (1.4f, -1.1f), (1.4f, 1.1f), (-1.4f, 1.1f), (0f, 0f) })
+                {
+                    var q = kc + T * dx + F * dz;
+                    if (!OsmCity.Current.FreeSpot(new Vector2(q.x, q.z), .2f)) free = false;
+                }
+                if (free)
+                {
+                    StreetKit.Set("KSign", MatLib.Flat(MatLib.Hex(seed % 2 == 0 ? 0xc8302a : 0x2f7d5b), .5f));
+                    StreetKit.Add(mb, "Kiosk", kc, rot, null, true);
+                    var lab = new GameObject("BufeYazi").transform; lab.SetParent(StreetKit.DressRoot.transform, false);
+                    lab.SetPositionAndRotation(kc + Vector3.up * 3.04f + F * .06f, Quaternion.LookRotation(-F));
+                    var tm = StreetFurniture.Label(lab, "BÜFE", Vector3.zero, .06f, Color.white);
+                    tm.fontStyle = FontStyle.Bold; tm.gameObject.layer = MeshBatch.DetailLayer;
+                    var kb = new GameObject("BufeCarpisma").transform; kb.SetParent(StreetKit.DressRoot.transform, false);
+                    kb.SetPositionAndRotation(kc + Vector3.up * 1.4f, rot);
+                    kb.gameObject.AddComponent<BoxCollider>().size = new Vector3(2.6f, 2.8f, 2f);
+                    CamObstacles.Segments.Add((kc, kc + Vector3.up * 2.7f, 1.2f));
+                    StreetKit.Kiosks++;
+                }
+            }
             RoadText(parent, "DURAK", L(-3.2f, ry + .006f, 2.95f), T);
 
             // solid shelter and sign pole: the dolmuş used to drive straight through stops (2026-11-29)

@@ -21,9 +21,12 @@ $jobs = @(
     @{ script = "make_car.py";    args = @("--out", (Join-Path $models "Car.fbx")) },
     @{ script = "make_van.py";    args = @("--kind", "van", "--out", (Join-Path $models "Van.fbx")) },
     @{ script = "make_van.py";    args = @("--kind", "pickup", "--out", (Join-Path $models "Pickup.fbx")) },
-    @{ script = "make_trees.py";  args = @("--outdir", $models) }
+    @{ script = "make_trees.py";  args = @("--outdir", $models) },
+    @{ script = "make_building_kit.py"; args = @("--out", (Join-Path $models "BuildingKit.fbx")) },
+    @{ script = "make_street_kit.py";   args = @("--out", (Join-Path $models "StreetKit.fbx")) }
 )
-# make_driver_arms.py (DriverArms.fbx) is not in this list: it reads CC0 source models from assets-staging/ (not in git).
+# make_driver_arms.py (DriverArms.fbx) and make_people.py (People.fbx) are not in this list: they read CC0 source models
+# from assets-staging/ (not in git).
 foreach ($j in $jobs) {
     $script = Join-Path $PSScriptRoot $j.script
     Write-Host "== $($j.script)"

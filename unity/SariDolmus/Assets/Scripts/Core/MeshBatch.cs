@@ -19,6 +19,12 @@ namespace SariDolmus
         public float CellSize = 60f;       // = block + road; 0 disables chunking
         /// <summary>Play mode, polygon map: buckets go to LazyCells (merged only near the camera) instead of now.</summary>
         public bool Lazy;
+        /// <summary>
+        /// Level of detail band for LazyCells: 0 always, 1 only near the camera (the Blender kit parts, within
+        /// QualityMenu.KitRadius), 2 only beyond it (the code-built stand-ins of the same things). Without LazyCells
+        /// (bake, the 1 km map, the grid city) band 1 is dropped and band 2 is built: the old light look.
+        /// </summary>
+        public int Band;
 
         static Mesh cube, quad, cyl, sphere;
         public static Mesh Cube => cube ? cube : cube = Prim(PrimitiveType.Cube);
@@ -67,15 +73,18 @@ namespace SariDolmus
         /// <summary>Merge everything under `parent`. Splits large buckets so no single mesh gets huge.</summary>
         public void Flush(Transform parent, string name)
         {
+            bool lazy = Lazy && Application.isPlaying && CellSize > 0;
+            if (Band == 1 && !lazy) { buckets.Clear(); return; }
             foreach (var b in buckets.Values)
             {
-                const int chunk = 4000;
+                // kit parts (near band) in smaller pieces: LazyCells builds them a piece at a time within its frame budget
+                int chunk = Band == 1 && lazy ? 400 : 4000;
                 for (int start = 0; start < b.items.Count; start += chunk)
                 {
                     int n = Mathf.Min(chunk, b.items.Count - start);
-                    if (Lazy && Application.isPlaying && CellSize > 0)
+                    if (lazy)
                     {
-                        LazyCells.Get().Add(b.items.GetRange(start, n).ToArray(), b.mat, b.shadows, b.detail, b.cx, b.cz, parent, $"{name}_{b.mat.name}_{b.cx}_{b.cz}");
+                        LazyCells.Get().Add(b.items.GetRange(start, n).ToArray(), b.mat, b.shadows, b.detail, b.cx, b.cz, parent, $"{name}_{b.mat.name}_{b.cx}_{b.cz}", Band);
                         continue;
                     }
                     var mesh = new Mesh { indexFormat = IndexFormat.UInt32, name = $"{name}_{b.cx}_{b.cz}" };

@@ -159,8 +159,11 @@ namespace SariDolmus
             RoadNet.Current = null;
             Osm = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == OsmScene;
             OsmBig = false;
+            OsmCity.PerWindowLights = false;
             if (LazyCells.Instance != null) Destroy(LazyCells.Instance.gameObject);
             LazyCells.Enabled = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdNoLazy") < 0;   // tests: all cells built
+            OsmCity.NoKit = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdNoKit") >= 0;    // tests: no Blender kits
+            LazyCells.KitOff = false;
             var setupClock = System.Diagnostics.Stopwatch.StartNew();
             float mapSeconds = 0;
             if (Osm)
