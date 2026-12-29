@@ -18,7 +18,7 @@ namespace SariDolmus
         {
             var args = System.Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == "-sdShots" || (args[i] == "-sdSweep" && System.Array.IndexOf(args, "-sdShots") < 0))
+                if (args[i] == "-sdShots" || args[i] == "-sdTouchShots" || (args[i] == "-sdSweep" && System.Array.IndexOf(args, "-sdShots") < 0))
                 {
                     var go = new GameObject("AutoShot");
                     go.AddComponent<AutoShot>().dir = args[i + 1];
@@ -32,6 +32,7 @@ namespace SariDolmus
             Game game = null;
             while ((game = FindAnyObjectByType<Game>()) == null) yield return null;
             yield return Wait(1f);
+            if (Arg("-sdTouchShots") != null) { yield return TouchShots(game); Quit(); yield break; }   // phone interface (AutoShotTouch.cs)
             string sweepDir = Arg("-sdSweep");
             if (sweepDir != null)
             {   // map sweep: top-down tiles of the real map, then quit (no other tests)

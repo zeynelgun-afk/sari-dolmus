@@ -41,7 +41,7 @@ namespace SariDolmus
         bool returning, snapped;
         public void BeginIntro(float yawRad)
         {
-            Intro = true; returning = false; mode = Chase; el = .3f; zoom = .8f; snapped = false; introT = 0;
+            Intro = true; returning = false; mode = Chase; el = .3f; zoom = Phone.On ? .9f : .8f; snapped = false; introT = 0;
             // the orbit swings around the clearest side: a wall or a pole pulled the camera onto the van's roof
             // (first try, 2026-12-07: the start street's kerb side). Score each of 24 directions by how much of the
             // camera distance stays free, preferring the asked-for three-quarter front view.
@@ -74,7 +74,7 @@ namespace SariDolmus
             yaw = introCentre;
             IntroClear = best;
         }
-        float introCentre, introT;
+        float introCentre, introT, introDrop;
         /// <summary>Tests: how much of the start orbit's camera distance is free (1 = nothing in the way).</summary>
         public float IntroClear;
         public void EndIntro() { if (!Intro) return; Intro = false; returning = true; yaw = Mathf.DeltaAngle(0, yaw * Mathf.Rad2Deg) * Mathf.Deg2Rad; }
@@ -170,6 +170,9 @@ namespace SariDolmus
                 var v = new Vector3(bus.Vx, 0, bus.Vz);
                 float f = 5 * Mathf.Max(0, Mathf.Cos(yaw));
                 lk = new Vector3(bus.X + fx * f, ly, bus.Z + fz * f) + Vector3.ClampMagnitude(v * .35f, 6f);
+                // phones, start screen: the ignition key sits at the bottom centre and covered the van's nose; a little
+                // further away and looking lower, the van stands between the sign and the key
+                if (Phone.On) { introDrop = Mathf.MoveTowards(introDrop, Intro ? .75f : 0f, dt * 1.5f); lk.y -= introDrop; }
                 want = AvoidObstacles(new Vector3(bus.X, AvoidFromY, bus.Z), want);
             }
             else

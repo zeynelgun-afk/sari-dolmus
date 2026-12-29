@@ -275,6 +275,10 @@ namespace SariDolmus
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main; main.loop = true; main.playOnAwake = false; main.maxParticles = max; main.simulationSpace = ParticleSystemSimulationSpace.World;
+            // never pause off screen (2026-12-30): an empty world-space system has its bounds at the world origin, and
+            // "automatic" culling kept the rain from ever starting unless the origin happened to be in view (it was in
+            // the made-up city; on the real map the bus starts ~380 m from it: no rain at all, on every platform)
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
             pr = go.GetComponent<ParticleSystemRenderer>();
             pr.shadowCastingMode = ShadowCastingMode.Off;
             var smoke = Fx.Smoke(transform);   // reuse the transparent URP particle material setup
@@ -293,6 +297,15 @@ namespace SariDolmus
             var vel = rain.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
             vel.x = new ParticleSystem.MinMaxCurve(-1.2f); vel.y = new ParticleSystem.MinMaxCurve(-24f); vel.z = new ParticleSystem.MinMaxCurve(.6f);
             pr.renderMode = ParticleSystemRenderMode.Stretch; pr.velocityScale = .06f; pr.lengthScale = 1.5f;
+            if (Phone.On)
+            {   // phones (2026-12-30): a drop passing the lens was a thick grey bar across the small screen. Thin, shorter
+                // streaks, and none within 5 m of the camera: a ring around it instead of a box ahead of it. Clamping
+                // maxParticleSize instead shrank the stretched streaks to dots (no visible rain at all), and 1.6 cm wide
+                // streaks fell under one pixel of the low internal resolution (none visible either): 3 cm it is.
+                main.startSize = .03f; pr.velocityScale = .05f;
+                sh.shapeType = ParticleSystemShapeType.Circle; sh.scale = Vector3.one; sh.rotation = new Vector3(90, 0, 0);
+                sh.radius = 22f; sh.radiusThickness = 1f - 5f / 22f; sh.arc = 360f;
+            }
             rainAudio = rain.gameObject.AddComponent<AudioSource>();
             rainAudio.clip = NoiseLoop("Rain", 21, .55f, .0015f); rainAudio.loop = true; rainAudio.volume = 0; rainAudio.spatialBlend = 0; rainAudio.Play();
         }
@@ -737,7 +750,7 @@ namespace SariDolmus
             if (SwayEnabled) SwayTrees(t, gust, cam.position);
 
             // precipitation and leaves follow the camera; slant with the wind (module values refreshed 5×/s)
-            rain.transform.position = cam.position + Vector3.up * 14f + cam.forward * 6f;
+            rain.transform.position = cam.position + Vector3.up * 14f + (Phone.On ? Vector3.zero : cam.forward * 6f);
             snowFx.transform.position = cam.position + Vector3.up * 4f + cam.forward * 4f - windDir * gust * 6f;
             leaves.transform.position = cam.position + Vector3.up * 3.5f + cam.forward * 4f - windDir * 12f;
             // rain and snow fade in / out over ~6 s; autumn drops leaves even in a light breeze
@@ -752,6 +765,8 @@ namespace SariDolmus
             {
                 fxTimer = .2f;
                 var re = rain.emission; re.rateOverTime = 4500f * rainAmt * (weather == Weather.Storm ? 1.3f : 1f);
+                // unlit drops glared white at night: dimmer when the scene is dark (cur.apv: 1 by day, .07 at night)
+                var rm = rain.main; rm.startColor = new Color(.82f, .87f, .93f, .55f * Mathf.Lerp(.4f, 1f, cur.apv));
                 var se = snowFx.emission; se.rateOverTime = 1100f * snowAmt;
                 var le = leaves.emission; le.rateOverTime = gust > .55f ? 45f : 14f;
                 var rv = rain.velocityOverLifetime; rv.x = new ParticleSystem.MinMaxCurve(windDir.x * gust * 7f); rv.z = new ParticleSystem.MinMaxCurve(windDir.z * gust * 7f);
@@ -784,6 +799,10 @@ namespace SariDolmus
         // the grass texture is green: per-channel gains that bring it to a cool white instead of neon green
         static readonly Color GrassSnowGain = new Color(2.7f, 2.1f, 3.1f);   // stronger red/blue turned shaded snow pink
 
+        /// <summary>Smoothness of soaked ground. Phones render ~720p and upscale: at .82 the asphalt's normal map broke
+        /// every light into white glitter (the wet road looked like crumpled foil, worst at night).</summary>
+        static float WetSmooth => Phone.On ? .62f : .82f;
+
         void SurfaceMaterials()
         {
             float s = Mathf.SmoothStep(0, 1, snow);
@@ -793,7 +812,7 @@ namespace SariDolmus
                 var c = Color.Lerp(b, b * (grass ? .8f : .55f), wetness);
                 var g = grass ? GrassSnowGain : SnowGain;
                 MatLib.SetColor(m, Color.Lerp(c, new Color(c.r * g.r, c.g * g.g, c.b * g.b, c.a), s));
-                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", Mathf.Lerp(Mathf.Lerp(smooth, .82f, wetness), .3f, s));
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", Mathf.Lerp(Mathf.Lerp(smooth, WetSmooth, wetness), .3f, s));
             }
             foreach (var (m, col, evergreen) in leafMats)
             {

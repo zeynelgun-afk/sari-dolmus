@@ -28,6 +28,8 @@ namespace SariDolmus
         public static int Renders;
         /// <summary>Render the mirrors without SSAO (the renderer feature is shared with the main camera).</summary>
         public static bool NoSsao;
+        /// <summary>Frames between two renders of the same mirror; phones: half as often (a guess, not measured).</summary>
+        static int Every => Game.Mobile ? 4 : 2;
 
         sealed class Glass
         {
@@ -215,7 +217,7 @@ namespace SariDolmus
             for (int i = 0; i < glasses.Length; i++)
             {
                 var g = glasses[i];
-                if (frame - g.lastFrame < 2 || !OnScreen(g)) continue;
+                if (frame - g.lastFrame < Every || !OnScreen(g)) continue;
                 if (best < 0 || g.lastFrame < glasses[best].lastFrame) best = i;
             }
             if (best >= 0) Render(glasses[best]);

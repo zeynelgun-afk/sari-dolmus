@@ -8,7 +8,7 @@ namespace SariDolmus
     /// </summary>
     public static class GameVersion
     {
-        public const string Current = "0.9.0";
+        public const string Current = "1.0.0";
         /// <summary>GitHub "owner/name" whose latest release the in-game updater checks; empty = updates off.</summary>
         public const string UpdateRepo = "zeynelgun-afk/sari-dolmus";
     }
@@ -55,17 +55,20 @@ namespace SariDolmus
         /// <summary>Driver name typed on the start screen (also the online name). Tests: "Test".</summary>
         public static string PlayerName
         {
-            get { if (playerName == null) playerName = Test ? "Test" : PlayerPrefs.GetString("sd.PlayerName", ""); return playerName; }
+            get { if (playerName == null) playerName = Test ? "Test" : PlayerPrefs.GetString("sd.PlayerName", Game.Mobile ? DefaultName : ""); return playerName; }
             set { playerName = (value ?? "").Trim(); if (!Test) { PlayerPrefs.SetString("sd.PlayerName", playerName); PlayerPrefs.Save(); } }
         }
         static string playerName;
+        /// <summary>Phones do not ask for a name before the first ride (no online play there); it can be changed in Ayarlar → Oyun.</summary>
+        public const string DefaultName = "Kaptan";
 
         /// <summary>Seconds per phase for Speed (slow / normal / fast).</summary>
         public static float PhaseSeconds => Speed == 0 ? 420f : Speed == 2 ? 75f : 180f;
 
         /// <summary>AutoShot runs must not depend on (or change) the player's settings.</summary>
         static readonly bool Test = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdShots") >= 0
-                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweep") >= 0;   // map sweep (AutoShot)
+                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweep") >= 0   // map sweep (AutoShot)
+                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdTouchShots") >= 0;   // phone interface (AutoShotTouch)
         // read every frame (Atmosphere.AutoTick): cached, PlayerPrefs only on first read and on change (no per-frame garbage)
         static readonly System.Collections.Generic.Dictionary<string, int> cache = new System.Collections.Generic.Dictionary<string, int>();
         static int Get(string k, int def)
@@ -78,7 +81,8 @@ namespace SariDolmus
         static void Set(string k, int v) { cache[k] = v; if (!Test) { PlayerPrefs.SetInt("sd." + k, v); PlayerPrefs.Save(); } }
         // tests: everything manual and fixed, so screenshots stay deterministic
         static int TestValue(string k, int def) => k == "AutoTime" || k == "AutoWeather" || k == "CheckUpdates" ? 0 : k == "Season" ? (int)SeasonMode.Summer
-                                                   : k == "Quality" ? 2   // tests stay on fixed "Orta" (comparable telemetry)
+                                                   : k == "Quality" ? (Game.Mobile ? 3 : 2)   // (phones start on Düşük)
+                                                   // tests stay on fixed "Orta" (comparable telemetry)
                                                    : k == "Vehicle" ? (TestArg("-sdVehicle") == "EJest" ? 1 : 0)
                                                    : k == "Mode" ? (TestArg("-sdMode") == "Kurye" ? 1 : 0)
                                                    : k == "Online" ? (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdOnline") >= 0 ? 1 : 0) : def;

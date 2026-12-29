@@ -22,6 +22,9 @@ namespace SariDolmus
         // they say. Alpha stays as it is.
         static readonly bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
         static Color A(Color c) { var l = linear ? c.linear : c; return new Color(l.r, l.g, l.b, c.a * Alpha); }
+        // Text is different: the font shader takes the colour as sRGB already, so converting it darkens it (grey captions
+        // nearly black, yellow turns orange). The phone screens use the true colour; the PC look stays as it was.
+        static Color T(Color c) => Phone.On ? new Color(c.r, c.g, c.b, c.a * Alpha) : A(c);
 
         // ---------- rounded rectangles ----------
         static readonly Dictionary<int, GUIStyle> rounds = new Dictionary<int, GUIStyle>();
@@ -30,7 +33,7 @@ namespace SariDolmus
         {
             if (rounds.TryGetValue(r, out var st)) return st;
             int n = 2 * r + 2;
-            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "UiRound" + r };
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "UiRound" + r, hideFlags = HideFlags.DontUnloadUnusedAsset };   // only a GUIStyle holds it: IL2CPP dropped it with the Boot scene (Android)
             for (int y = 0; y < n; y++)
                 for (int x = 0; x < n; x++)
                 {
@@ -78,6 +81,56 @@ namespace SariDolmus
             GUI.color = o;
         }
 
+        // ---------- crisp shapes (touch controls): any rounded plate or outline, drawn once at twice the HUD size ----------
+        static readonly Dictionary<long, Texture2D> plates = new Dictionary<long, Texture2D>();
+
+        /// <summary>Rounded plate of rc's size (line 0 = filled, else an outline that thick). Unlike Round it has no
+        /// radius limit (circles) and stays sharp when the HUD is scaled up on a phone screen.</summary>
+        public static void Plate(Rect rc, Color c, float radius, int line = 0)
+        {
+            if (Event.current.type != EventType.Repaint || c.a <= 0) return;
+            int w = Mathf.Clamp(Mathf.RoundToInt(rc.width), 2, 1000), h = Mathf.Clamp(Mathf.RoundToInt(rc.height), 2, 1000);
+            int r = Mathf.Clamp(Mathf.RoundToInt(radius), 1, Mathf.Min(w, h) / 2);
+            long key = (((long)w * 1024 + h) * 1024 + r) * 32 + Mathf.Clamp(line, 0, 31);
+            if (!plates.TryGetValue(key, out var t) || t == null) plates[key] = t = MakePlate(w, h, r, line);
+            var o = GUI.color; GUI.color = A(c); GUI.DrawTexture(rc, t); GUI.color = o;
+        }
+
+        static Texture2D MakePlate(int w, int h, int r, int line)
+        {
+            const int S = 2;
+            var t = new Texture2D(w * S, h * S, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, name = "UiPlate" };
+            var px = new Color32[w * S * h * S];
+            for (int y = 0; y < h * S; y++)
+                for (int x = 0; x < w * S; x++)
+                {
+                    float u = (x + .5f) / S, v = (y + .5f) / S;
+                    float dx = u - Mathf.Clamp(u, r, w - r), dy = v - Mathf.Clamp(v, r, h - r);
+                    float d = (dx == 0 || dy == 0) ? Mathf.Max(Mathf.Max(-u, u - w), Mathf.Max(-v, v - h)) : Mathf.Sqrt(dx * dx + dy * dy) - r;   // < 0 inside
+                    if (line > 0) d = Mathf.Max(d, -line - d);
+                    px[y * w * S + x] = new Color32(255, 255, 255, (byte)(255 * Mathf.Clamp01(.25f - d * S)));
+                }
+            t.SetPixels32(px); t.Apply(true, true);
+            return t;
+        }
+
+        /// <summary>Tinted texture turned by `deg` clockwise about its centre.</summary>
+        public static void Turned(Rect rc, Texture t, Color c, float deg)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var old = GUI.matrix; var o = GUI.color; Vector3 at = rc.center;
+            GUI.matrix = old * Matrix4x4.TRS(at, Quaternion.Euler(0, 0, deg), Vector3.one) * Matrix4x4.Translate(-at);
+            GUI.color = A(c); GUI.DrawTexture(rc, t); GUI.color = o; GUI.matrix = old;
+        }
+
+        /// <summary>A tap or click on rc. Phones: the menu finger landed and was lifted on it (TouchControls), whatever
+        /// IMGUI itself hears of touches; elsewhere the plain invisible IMGUI button as before.</summary>
+        public static bool Tap(Rect rc)
+        {
+            if (!Phone.On) return GUI.Button(rc, GUIContent.none, GUIStyle.none);
+            return Event.current.type == EventType.Repaint && TouchControls.UiUp && rc.Contains(TouchControls.UiStart) && rc.Contains(TouchControls.UiPos);
+        }
+
         // ---------- text ----------
         static readonly Dictionary<int, GUIStyle> texts = new Dictionary<int, GUIStyle>();
 
@@ -99,7 +152,7 @@ namespace SariDolmus
         public static void Label(Rect rc, string s, int size, Color c, bool bold = false, int align = 0, bool wrap = false)
         {
             var st = Style(size, bold, align, wrap);
-            st.normal.textColor = A(c);
+            st.normal.textColor = T(c);
             GUI.Label(rc, s, st);
         }
 
@@ -109,7 +162,7 @@ namespace SariDolmus
             var st = Style(size, bold, align);
             st.normal.textColor = new Color(0, 0, 0, .55f * c.a * Alpha);
             GUI.Label(new Rect(rc.x + 1.2f, rc.y + 1.5f, rc.width, rc.height), s, st);
-            st.normal.textColor = A(c);
+            st.normal.textColor = T(c);
             GUI.Label(rc, s, st);
         }
 
@@ -118,8 +171,10 @@ namespace SariDolmus
         public static float Height(string s, int size, float width) { measure.text = s; return Style(size, false, 0, true).CalcHeight(measure, width); }
 
         // ---------- icons (64², white on clear, tinted when drawn) ----------
-        public enum Icon { Gear, Help, Power, Back, Close, Bus, Map, Box, Moto }
-        static readonly Texture2D[] icons = new Texture2D[9];
+        public enum Icon { Gear, Help, Power, Back, Close, Bus, Map, Box, Moto,
+                           // phones (touch controls)
+                           Turn, Signal, Hazard, Pause, Camera, Wrench, Horn, HandBrake, Expand, Tea, Swipe, Next, Pedals }
+        static readonly Texture2D[] icons = new Texture2D[22];
 
         public static void DrawIcon(Rect rc, Icon i, Color c)
         {
@@ -128,9 +183,17 @@ namespace SariDolmus
             var o = GUI.color; GUI.color = A(c); GUI.DrawTexture(rc, t); GUI.color = o;
         }
 
+        /// <summary>The icon mirrored left to right (left arrows).</summary>
+        public static void DrawIconFlipped(Rect rc, Icon i, Color c)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var t = icons[(int)i] ??= MakeIcon(i);
+            var o = GUI.color; GUI.color = A(c); GUI.DrawTextureWithTexCoords(rc, t, new Rect(1, 0, -1, 1)); GUI.color = o;
+        }
+
         static Texture2D MakeIcon(Icon i)
         {
-            const int N = 64;
+            int N = i >= Icon.Turn ? 160 : 64;   // the touch controls are drawn large on dense phone screens
             var t = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, name = "UiIcon" + i };
             for (int y = 0; y < N; y++)
                 for (int x = 0; x < N; x++)
@@ -212,6 +275,87 @@ namespace SariDolmus
                     float box = Mathf.Max(Mathf.Abs(u + .62f) - .2f, Mathf.Abs(v - .3f) - .2f);
                     return Mathf.Min(Mathf.Min(Mathf.Min(wheel, body), Mathf.Min(rear, shield)), Mathf.Min(bars, box));
                 }
+                case Icon.Turn: return Mathf.Min(Seg(u, v, -.24f, .56f, .3f, 0f), Seg(u, v, .3f, 0f, -.24f, -.56f)) - .16f;   // chevron to the right
+                case Icon.Signal:
+                {   // indicator arrow to the right
+                    float head = Mathf.Max(-.02f - u, (Mathf.Abs(v) - (.78f - u) * .86f) * .76f);
+                    float shaft = Mathf.Max(Mathf.Abs(v) - .27f, Mathf.Max(-.72f - u, u - .1f));
+                    return Mathf.Min(head, shaft);
+                }
+                case Icon.Hazard:
+                {   // the dashboard's double triangle
+                    float tri = Mathf.Max(-(v + .2f), .866f * Mathf.Abs(u) + .5f * (v + .2f));
+                    return Mathf.Min(Mathf.Abs(tri - .44f) - .075f, Mathf.Abs(tri - .19f) - .065f);
+                }
+                case Icon.Pause: return Mathf.Max(Mathf.Abs(Mathf.Abs(u) - .27f) - .13f, Mathf.Abs(v) - .54f);
+                case Icon.Camera:
+                {
+                    float bx = Mathf.Max(Mathf.Abs(u) - .66f, 0), by = Mathf.Max(Mathf.Abs(v + .1f) - .38f, 0);
+                    float body = Mathf.Min(Mathf.Sqrt(bx * bx + by * by) - .12f, Mathf.Max(Mathf.Abs(u) - .27f, Mathf.Abs(v - .45f) - .17f));
+                    float lens = Mathf.Abs(Mathf.Sqrt(u * u + (v + .1f) * (v + .1f)) - .29f) - .065f;
+                    return Mathf.Max(body, -lens);
+                }
+                case Icon.Wrench:
+                {   // open-end spanner, jaw to the upper right
+                    float head = Mathf.Sqrt((u - .36f) * (u - .36f) + (v - .36f) * (v - .36f)) - .39f;
+                    float jaw = Seg(u, v, .42f, .42f, .9f, .9f) - .17f;
+                    float grip = Seg(u, v, -.55f, -.55f, .2f, .2f) - .17f;
+                    float eye = .07f - Mathf.Sqrt((u + .54f) * (u + .54f) + (v + .54f) * (v + .54f));
+                    return Mathf.Max(Mathf.Min(Mathf.Max(head, -jaw), grip), eye);
+                }
+                case Icon.Horn:
+                {   // the bugle of a steering-wheel horn button
+                    float k = Mathf.Clamp01((u + .1f) / .75f);
+                    float bell = Mathf.Max((Mathf.Abs(v - .1f) - (.09f + .42f * k * k)) * .8f, Mathf.Max(-.12f - u, u - .66f));
+                    float tube = Seg(u, v, -.7f, .1f, -.05f, .1f) - .09f;
+                    float mouth = Mathf.Max(Mathf.Abs(u + .74f) - .06f, Mathf.Abs(v - .1f) - .19f);
+                    float lx = u + .27f, coil = Mathf.Sqrt(lx * lx * .55f + (v + .1f) * (v + .1f));
+                    coil = Mathf.Max(Mathf.Abs(coil - .22f) - .065f, v - .1f);
+                    return Mathf.Min(Mathf.Min(bell, tube), Mathf.Min(mouth, coil));
+                }
+                case Icon.HandBrake:
+                {   // the dashboard's (P)
+                    float ring = Mathf.Abs(r - .52f) - .06f;
+                    float shoe = Mathf.Max(Mathf.Abs(r - .8f) - .065f, (Mathf.Abs(v) - Mathf.Abs(u) * .8f) * .7f);
+                    float stem = Seg(u, v, -.13f, -.26f, -.13f, .26f) - .07f;
+                    float bx = u + .02f, bowl = Mathf.Max(Mathf.Abs(Mathf.Sqrt(bx * bx + (v - .11f) * (v - .11f)) - .15f) - .068f, -.12f - u);
+                    return Mathf.Min(Mathf.Min(ring, shoe), Mathf.Min(stem, bowl));
+                }
+                case Icon.Expand:
+                {   // the four corners of a frame: opens to the full map
+                    float au = Mathf.Abs(u), av = Mathf.Abs(v);
+                    return Mathf.Min(Seg(au, av, .6f, .6f, .6f, .24f), Seg(au, av, .6f, .6f, .24f, .6f)) - .12f;
+                }
+                case Icon.Tea:
+                {   // a tulip-shaped tea glass on its saucer, steaming: time for a break
+                    float y = Mathf.Clamp(v, -.62f, .34f), k = (y + .62f) / .96f;   // 0 foot .. 1 rim
+                    float half = .25f + .1f * Mathf.Sin(Mathf.Clamp01(k / .62f) * Mathf.PI) + .15f * Mathf.SmoothStep(0, 1, (k - .55f) / .45f);
+                    float glass = Mathf.Max(Mathf.Abs(u) - half, Mathf.Abs(v + .14f) - .48f);
+                    float air = Mathf.Max(Mathf.Abs(u) - half + .075f, Mathf.Max(.17f - v, v - .5f));   // empty above the tea
+                    float saucer = Seg(u, v, -.52f, -.74f, .52f, -.74f) - .065f;
+                    float wave = Mathf.Abs(Mathf.Abs(u + .05f * Mathf.Sin(v * 14f)) - .13f) - .035f;
+                    float steam = Mathf.Max(wave, Mathf.Max(.48f - v, v - .88f));
+                    return Mathf.Min(Mathf.Min(Mathf.Max(glass, -air), saucer), steam);
+                }
+                case Icon.Swipe:
+                {   // a fingertip sliding left and right
+                    float dot = r - .2f, au = Mathf.Abs(u);
+                    return Mathf.Min(dot, Mathf.Min(Seg(au, v, .82f, 0, .56f, .26f), Seg(au, v, .82f, 0, .56f, -.26f)) - .075f);
+                }
+                case Icon.Next:
+                {   // a sight: aim at another order
+                    float ring = Mathf.Abs(r - .55f) - .075f, au = Mathf.Abs(u), av = Mathf.Abs(v);
+                    float ticks = Mathf.Min(Seg(au, v, .5f, 0, .86f, 0), Seg(u, av, 0, .5f, 0, .86f)) - .075f;
+                    return Mathf.Min(Mathf.Min(ring, ticks), r - .17f);
+                }
+                case Icon.Pedals:
+                {   // brake and gas as on the screen: a wide low plate and a narrow tall one, ribbed
+                    float bx = Mathf.Max(Mathf.Abs(u + .4f) - .3f, 0), by = Mathf.Max(Mathf.Abs(v + .3f) - .28f, 0);
+                    float gx = Mathf.Max(Mathf.Abs(u - .54f) - .16f, 0), gy = Mathf.Max(Mathf.Abs(v) - .58f, 0);
+                    float plates = Mathf.Min(Mathf.Abs(Mathf.Sqrt(bx * bx + by * by) - .14f), Mathf.Abs(Mathf.Sqrt(gx * gx + gy * gy) - .14f)) - .055f;
+                    float ribB = Seg(u, Mathf.Abs(v + .3f), -.6f, .12f, -.2f, .12f), ribG = Mathf.Min(Seg(u, Mathf.Abs(v), .44f, .32f, .64f, .32f), Seg(u, v, .44f, 0, .64f, 0));
+                    return Mathf.Min(plates, Mathf.Min(ribB, ribG) - .06f);
+                }
                 case Icon.Map:
                 {
                     // location pin
@@ -226,7 +370,8 @@ namespace SariDolmus
         }
 
         // ---------- controls ----------
-        public static bool Hover(Rect rc) => rc.Contains(Event.current.mousePosition);
+        /// <summary>The mouse is over it; phones: the finger that landed on it is still there.</summary>
+        public static bool Hover(Rect rc) => Phone.On ? TouchControls.UiDown && rc.Contains(TouchControls.UiStart) && rc.Contains(TouchControls.UiPos) : rc.Contains(Event.current.mousePosition);
 
         public enum Kind { Primary, Secondary, Danger }
 
@@ -237,7 +382,7 @@ namespace SariDolmus
             Color bg = kind == Kind.Primary ? (h ? YellowHi : Yellow) : kind == Kind.Danger ? (h ? new Color(.85f, .3f, .26f) : new Color(.62f, .2f, .18f, .95f)) : (h ? new Color(1, 1, 1, .2f) : new Color(1, 1, 1, .1f));
             Round(rc, bg, Mathf.Min(12, rc.height / 2));
             Label(rc, text, size, kind == Kind.Primary ? Ink : Text, true, 1);
-            return GUI.Button(rc, GUIContent.none, GUIStyle.none);
+            return Tap(rc);
         }
 
         /// <summary>Round icon button (corner menu).</summary>
@@ -247,7 +392,7 @@ namespace SariDolmus
             Round(rc, h || active ? Yellow : new Color(.08f, .09f, .1f, .78f), rc.height / 2);
             float p = rc.height * .24f;
             DrawIcon(new Rect(rc.x + p, rc.y + p, rc.width - 2 * p, rc.height - 2 * p), icon, h || active ? Ink : Text);
-            return GUI.Button(rc, GUIContent.none, GUIStyle.none);
+            return Tap(rc);
         }
 
         /// <summary>Pill switch (52×28) with "Açık / Kapalı" next to it; returns the new value.</summary>
@@ -259,7 +404,7 @@ namespace SariDolmus
             float kx = on ? track.xMax - 25 : track.x + 3;
             Round(new Rect(kx, track.y + 3, 22, 22), on ? Ink : Text, 11);
             Label(new Rect(track.xMax + 12, rc.y, 100, rc.height), on ? "Açık" : "Kapalı", 16, on ? Text : Sub, true);
-            return GUI.Button(new Rect(rc.x, rc.y, 160, rc.height), GUIContent.none, GUIStyle.none) ? !on : on;
+            return Tap(new Rect(rc.x, rc.y, 160, rc.height)) ? !on : on;
         }
 
         /// <summary>Options side by side; the chosen one is yellow. Returns the (new) index.</summary>
@@ -275,7 +420,7 @@ namespace SariDolmus
                 if (i == sel) Round(c, Yellow, 8);
                 else if (h) Round(c, new Color(1, 1, 1, .1f), 8);
                 Label(c, opts[i], size, i == sel ? Ink : Text, i == sel, 1);
-                if (GUI.Button(c, GUIContent.none, GUIStyle.none)) res = i;
+                if (Tap(c)) res = i;
             }
             return res;
         }
@@ -288,7 +433,9 @@ namespace SariDolmus
             var track = new Rect(rc.x, rc.y + rc.height / 2 - 4, rc.width - 64, 8);
             var hit = new Rect(track.x - 8, rc.y, track.width + 16, rc.height);
             var e = Event.current;
-            switch (e.GetTypeForControl(id))
+            bool grabbed = Phone.On && TouchControls.UiDown && hit.Contains(TouchControls.UiStart);   // the finger landed on it: follow it anywhere
+            if (grabbed) { if (e.type == EventType.Repaint) v = Mathf.Clamp01((TouchControls.UiPos.x - track.x) / track.width); }
+            else if (!Phone.On) switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown:
                     if (hit.Contains(e.mousePosition) && e.button == 0) { GUIUtility.hotControl = id; dragId = id; v = Mathf.Clamp01((e.mousePosition.x - track.x) / track.width); GUI.changed = true; e.Use(); }
@@ -300,7 +447,7 @@ namespace SariDolmus
                     if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; dragId = 0; e.Use(); }
                     break;
             }
-            bool h = hit.Contains(e.mousePosition) || GUIUtility.hotControl == id;
+            bool h = Phone.On ? grabbed : hit.Contains(e.mousePosition) || GUIUtility.hotControl == id;
             Round(track, new Color(1, 1, 1, .16f), 4);
             Round(new Rect(track.x, track.y, Mathf.Max(8, track.width * v), track.height), Yellow, 4);
             float kx = track.x + track.width * v;
@@ -324,7 +471,7 @@ namespace SariDolmus
         public static void Card(Rect rc, bool strip = true)
         {
             Round(new Rect(rc.x - 2, rc.y + 4, rc.width + 4, rc.height + 4), new Color(0, 0, 0, .3f), 18);
-            Round(rc, Panel, 16);
+            Round(rc, Phone.On ? new Color(Panel.r, Panel.g, Panel.b, .985f) : Panel, 16);
             if (strip) Round(new Rect(rc.x + 22, rc.y, rc.width - 44, 4), Yellow, 2);
         }
     }

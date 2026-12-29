@@ -49,7 +49,7 @@ namespace SariDolmus
 
         public static readonly VehicleSpec J10 = new VehicleSpec
         {
-            Id = 0, Model = "Dolmus", Name = "Karsan J10",
+            Id = 0, Model = "Dolmus", Name = Phone.On ? "Dizel dolmuş" : "Karsan J10",   // phones (store build): no trademark
             EmptyMass = 2700f, WheelBase = 4.325f, Track = 1.76f, WheelR = .42f, FrontZ = 2.35f, RearZ = -2.05f, MaxSteerDeg = 33f,
             FinalDrive = 4.18f, Gears = new[] { 5.375f, 2.79f, 1.67f, 1.0f, .79f }, ReverseGear = -5.0f,
             IdleRpm = 750, CutRpm = 4000, UpRpm = 3200, DownRpm = 1200, PeakTorque = 240f,
@@ -82,7 +82,7 @@ namespace SariDolmus
         // 70 km/h = 19.44 m/s → 53.3 rad/s at r 0.365 → ×15.7 = 837 rad/s ≈ 8000 rpm
         public static readonly VehicleSpec EJest = new VehicleSpec
         {
-            Id = 1, Model = "EJest", Name = "Karsan e-JEST", Electric = true,
+            Id = 1, Model = "EJest", Name = Phone.On ? "Elektrikli dolmuş" : "Karsan e-JEST", Electric = true,
             // curb weight not in the catalogue: GVW 5.0–5.2 t minus 20 passengers ≈ 3.65 t (est.)
             EmptyMass = 3650f, WheelBase = 3.75f, Track = 1.74f, WheelR = .365f, FrontZ = 1.725f, RearZ = -2.025f,
             MaxSteerDeg = 34f,   // turning radius 6.99 m with a 3.75 m wheelbase ≈ 32–34°

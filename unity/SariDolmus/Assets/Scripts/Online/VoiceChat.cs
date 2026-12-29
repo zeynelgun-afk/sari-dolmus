@@ -95,6 +95,12 @@ namespace SariDolmus
             if (who != lastLine) { lastLine = who; Line = who; }
         }
 
+#if UNITY_ANDROID
+        // Unity adds the microphone permission to the app as soon as the Microphone class is referenced; the phone
+        // version has no voice chat (Game.Mobile never creates this component), so the class stays out of the build
+        void StartMic() { noMic = true; }
+        void ReadMic(bool keep) { }
+#else
         void StartMic()
         {
             if (Microphone.devices.Length == 0) { noMic = true; Hud.Toast("Mikrofon bulunamadı", urgent: true); return; }
@@ -127,6 +133,8 @@ namespace SariDolmus
                 }
             }
         }
+
+#endif
 
         /// <summary>One 8 kHz sample: automatic gain (peak envelope → gain 1…16, fast attack, slow release, held below the noise floor), μ-law.</summary>
         void Emit(float x)

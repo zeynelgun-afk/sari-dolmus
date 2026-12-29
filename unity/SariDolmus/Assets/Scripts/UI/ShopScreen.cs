@@ -280,7 +280,7 @@ namespace SariDolmus
             var root = Child(page, k.ToString());
             float size = sizeVp * Unit;
             var col = root.gameObject.AddComponent<BoxCollider>();
-            col.size = Vector3.one * size * 1.15f; col.isTrigger = true;
+            col.size = Vector3.one * size * (!Game.Mobile ? 1.15f : k == Kind.Option || k == Kind.Close ? 1.65f : 1.35f); col.isTrigger = true;   // phones: finger-sized
             var vis = Child(root, "Vis");
             var ic = new Icon { kind = k, a = a, b = b, root = root, vis = vis, vp = vp, size = size, page = pageIndex, spin = (a * 7 + b * 13) * 11f };
             byCollider[col] = ic;

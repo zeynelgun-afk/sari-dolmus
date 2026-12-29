@@ -136,6 +136,9 @@ namespace SariDolmus
             nrm = Mathf.Abs(nrm.x) > Mathf.Abs(nrm.y) ? new Vector2(Mathf.Sign(nrm.x), 0) : new Vector2(0, Mathf.Sign(nrm.y));
             float edge = City.B / 2 - Mathf.Abs(Vector2.Dot(facade - bc, nrm));
             if (edge < 0 || edge > City.B / 2) return null;
+            // the backdrop buildings beyond the edge roads line up with the block columns: their side walls passed the
+            // test above and gave addresses out in the void, behind the city's edge (an order nobody could deliver)
+            if (Mathf.Abs(Vector2.Dot(facade - bc, new Vector2(nrm.y, nrm.x))) > City.B / 2) return null;
             var front = facade + nrm * outward;
             var at = facade + nrm * (edge + 2.6f);
             return new Place

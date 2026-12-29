@@ -18,7 +18,7 @@ namespace SariDolmus.EditorTools
     /// </summary>
     public static class BuildWindows
     {
-        const string Gen = "Assets/Generated/Build";
+        internal const string Gen = "Assets/Generated/Build";
         const string Keep = Gen + "/Resources/ShaderKeep";
 
         [MenuItem("Sarı Dolmuş/Windows için derle")]
@@ -37,18 +37,7 @@ namespace SariDolmus.EditorTools
             // SD_BUILD_OUT (set by tools/release.ps1 / the caller) or -sdBuildOut <dir>
             string outDir = System.Environment.GetEnvironmentVariable("SD_BUILD_OUT");
             if (string.IsNullOrEmpty(outDir)) outDir = Arg("-sdBuildOut") ?? Path.Combine(repo, "Build", defaultDir);
-            if (AssetDatabase.IsValidFolder(Gen)) AssetDatabase.DeleteAsset(Gen);   // regenerated every build
-            Directory.CreateDirectory(Keep);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-            MakeShaderKeep();
-            var icon = MakeIcon();
-
-            PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
-            // no Unity splash (allowed without Pro since Unity 6); the game's own opening plays instead (UI/Intro.cs)
-            PlayerSettings.SplashScreen.show = false;
-            PlayerSettings.SplashScreen.showUnityLogo = false;
-            string boot = MakeBootScene();
-            PlayerSettings.bundleVersion = GameVersion.Current;   // Application.version == the menu / updater version
+            var scenes = PrepareCommon();
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
             PlayerSettings.defaultIsNativeResolution = true;
             PlayerSettings.resizableWindow = true;
@@ -67,8 +56,7 @@ namespace SariDolmus.EditorTools
             if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
             var opts = new BuildPlayerOptions
             {
-                // the tiny Boot scene first: the opening shows at once and loads the chosen map behind it (Intro)
-                scenes = System.IO.File.Exists(MapScene.Path) ? new[] { boot, "Assets/Scenes/SampleScene.unity", MapScene.Path } : new[] { boot, "Assets/Scenes/SampleScene.unity" },
+                scenes = scenes,
                 target = target,
                 locationPathName = Path.Combine(outDir, exeName),
                 options = BuildOptions.None,
@@ -78,6 +66,28 @@ namespace SariDolmus.EditorTools
             Debug.Log($"[SariDolmus] splash screen: show={PlayerSettings.SplashScreen.show} unity logo={PlayerSettings.SplashScreen.showUnityLogo} (expect False False)");
             Debug.Log($"[SariDolmus] BUILD {s.result}: {s.outputPath} size={s.totalSize / 1048576f:F0} MB time={s.totalTime} errors={s.totalErrors} warnings={s.totalWarnings}");
             if (Application.isBatchMode) EditorApplication.Exit(s.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
+        /// <summary>
+        /// The part every platform shares (also BuildAndroid): shader keep materials, icon, no Unity splash, version,
+        /// Boot scene. Returns the scene list.
+        /// </summary>
+        internal static string[] PrepareCommon()
+        {
+            if (AssetDatabase.IsValidFolder(Gen)) AssetDatabase.DeleteAsset(Gen);   // regenerated every build
+            Directory.CreateDirectory(Keep);
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            MakeShaderKeep();
+            var icon = MakeIcon();
+
+            PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            // no Unity splash (allowed without Pro since Unity 6); the game's own opening plays instead (UI/Intro.cs)
+            PlayerSettings.SplashScreen.show = false;
+            PlayerSettings.SplashScreen.showUnityLogo = false;
+            string boot = MakeBootScene();
+            PlayerSettings.bundleVersion = GameVersion.Current;   // Application.version == the menu / updater version
+            // the tiny Boot scene first: the opening shows at once and loads the chosen map behind it (Intro)
+            return System.IO.File.Exists(MapScene.Path) ? new[] { boot, "Assets/Scenes/SampleScene.unity", MapScene.Path } : new[] { boot, "Assets/Scenes/SampleScene.unity" };
         }
 
         /// <summary>

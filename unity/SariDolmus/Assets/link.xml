@@ -1,0 +1,7 @@
+<linker>
+  <!-- IL2CPP builds (Android): QualityMenu looks up the SSAO feature and its settings by reflection, JsonUtility saves
+       are plain fields. Keep the game code and URP whole; the engine itself is still stripped. -->
+  <assembly fullname="Assembly-CSharp" preserve="all"/>
+  <assembly fullname="Unity.RenderPipelines.Universal.Runtime" preserve="all"/>
+  <assembly fullname="Unity.RenderPipelines.Core.Runtime" preserve="all"/>
+</linker>

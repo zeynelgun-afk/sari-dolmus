@@ -38,6 +38,9 @@ namespace SariDolmus
         /// <summary>The loaded real map is a polygon map (the whole neighbourhood): traffic and walkers live in a
         /// bubble around the dolmuş, the online channel differs.</summary>
         public static bool OsmBig;
+        /// <summary>Phone / tablet interface: on-screen controls, touch menus, no online play, voice or updater
+        /// (Android, or a desktop player with -sdTouch). Everything mobile hangs on this one flag.</summary>
+        public static bool Mobile => Phone.On;
         public OsmCity osmCity;
         /// <summary>Kurye mode (GameSettings.Mode 1): the courier scooter (VehicleSpec.Moto) delivers parcels from shops
         /// to doors (People/Courier.cs); the dolmuş passengers and stops are off. Fixed for the scene's lifetime.</summary>
@@ -144,7 +147,7 @@ namespace SariDolmus
             Traffic.RedLightFines = 0;
             QualityMenu.Init();
             // 60 fps with vsync: drawing faster than the display only burns CPU/GPU (and battery)
-            QualitySettings.vSyncCount = 1;
+            QualitySettings.vSyncCount = Mobile ? 0 : 1;   // phones: only the 60 below counts (vsync 1 would mean 120 on a 120 Hz screen)
             Application.targetFrameRate = 60;
             // builds pause when the window loses focus (saves CPU/GPU); in the editor that froze Play mode
             // whenever the editor window was not focused, so keep running there
@@ -194,6 +197,7 @@ namespace SariDolmus
             {
                 osmCity.SpawnOn(OsmStartRoad, out var sp, out var sh);
                 bus.Init(sp.x, sp.y); bus.Teleport(sp.x, sp.y, sh);
+                Debug.Log($"[SariDolmus] spawn: ({sp.x:F1}, {sp.y:F1}) heading {sh * Mathf.Rad2Deg:F0} deg, {osmCity.SpawnClear:F0} m of asphalt straight ahead");
             }
             else bus.Init(City.RoadC(2) + 3.4f, City.RoadC(1) + 8);
 
@@ -275,10 +279,14 @@ namespace SariDolmus
 
             if (Osm) { mapRoute = MapRoute.Create(this); mission.Route = mapRoute; }   // GPS route on the map (real road graph)
             if (Courier) { courier = new GameObject("Courier").AddComponent<Courier>(); courier.transform.SetParent(transform, false); courier.Build(this); }
+            TouchControls.Attach(this);
             gameObject.AddComponent<Hud>().Init(this);
-            Updater.Create(gameObject);   // checks GitHub for a newer release (installed builds only)
-            Online.Create(this);          // other drivers via Supabase Realtime (Settings → Online)
-            VoiceChat.Create(this);       // hold V: driver radio over the same channel
+            if (!Mobile)
+            {
+                Updater.Create(gameObject);   // checks GitHub for a newer release (installed builds only)
+                Online.Create(this);          // other drivers via Supabase Realtime (Settings → Online)
+                VoiceChat.Create(this);       // hold V: driver radio over the same channel
+            }
             QualityMenu.Apply(cam, motionBlur, filmGrain);
             Debug.Log($"[SariDolmus] setup: {(Osm ? "map " + mapSeconds.ToString("F2") + " s, " : "")}total {setupClock.Elapsed.TotalSeconds:F2} s (Awake), since start {Time.realtimeSinceStartup:F1} s");
             if (StartOnLoad) { StartOnLoad = false; StartGame(); }   // came from the shop's vehicle swap: no start screen
@@ -312,7 +320,12 @@ namespace SariDolmus
             foreach (var t in CityBuilder.TreeCanopies) Add(new Vector3(t.x, 0, t.y), t.z < 1f ? .22f : .32f, 3.2f);   // trunk, servi thinner
             foreach (var (a, b, _) in CamObstacles.Segments)
                 if (a.y < .5f && Mathf.Abs(a.x - b.x) < .01f && Mathf.Abs(a.z - b.z) < .01f && b.y > 2f)   // poles standing on the street
+                {
+                    // phones: the thin crossing-sign posts (3 m, 0.45 m behind the kerb) are not solid. With a thumb on
+                    // a touch wheel the dolmuş brushes the kerb all the time, and a sign post stopped it dead each time
+                    if (Phone.On && b.y < 3.05f) continue;
                     Add(new Vector3(a.x, 0, a.z), .15f, Mathf.Min(b.y, 4f));
+                }
         }
 
         /// <summary>Physics world: flat ground + a wall box for every collision rect (blocks/curbs, parked cars, city edge).</summary>
@@ -542,8 +555,40 @@ namespace SariDolmus
             }
         }
 
+        // ---------- phones ----------
+        /// <summary>Android's back key: closes what is on top. Returns true when it did something other than the
+        /// usual Esc (which opens / closes the break).</summary>
+        bool BackHandled()
+        {
+            if (!Started) { if (IgnitionT < 0 && !Hud.ClosePage()) Hud.Quit(); return true; }
+            if (IsOver) { Restart(); return true; }   // back to the start screen
+            return Paused && Hud.ClosePage();
+        }
+
+        /// <summary>Phones: the app went to the background (call, home, screen off): come back to the break card, not
+        /// into moving traffic.</summary>
+        void OnApplicationPause(bool away)
+        {
+            if (!Mobile || !away || !Started || IsOver || Paused) return;
+            if (ShopOpen) return;   // the world is frozen there already
+            MapOpen = false; SetPaused(true);
+        }
+
+        bool awake;
+        /// <summary>The screen stays on while driving (a thumb held still on the gas is no touch event).</summary>
+        void KeepAwake(bool on)
+        {
+            if (on == awake) return;
+            awake = on; Screen.sleepTimeout = on ? SleepTimeout.NeverSleep : SleepTimeout.SystemSetting;
+        }
+
         void Update()
         {
+            if (Mobile)
+            {
+                KeepAwake(Started && !Paused && !IsOver);
+                if (Inp.BackDown && BackHandled()) return;
+            }
             if (Started)
             {
                 if (Inp.ShopDown && !Paused && !MapOpen && !IsOver) SetShopOpen(!ShopOpen);

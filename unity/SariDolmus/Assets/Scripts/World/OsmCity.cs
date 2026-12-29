@@ -1893,9 +1893,36 @@ namespace SariDolmus
                 if (d < bestD) { bestD = d; best = e; }
             }
             if (best == null) best = Net.Edges[0];
-            var p = RoadNet.PointAt(best, best.len / 2, out var t);
+            // mid-way, unless driving dead straight from there leaves the asphalt within the first 45 m (the road
+            // bends or narrows after a junction: a first-time player rode up the kerb into a sign pole, 2026-12-30);
+            // then the spot on the same stretch with the longest clear run ahead, the one nearest the middle on a tie
+            float sBest = best.len / 2, clearBest = ClearAhead(best, sBest);
+            if (clearBest < 45f)
+                for (float s = 12f; s <= best.len - 12f; s += 4f)
+                {
+                    float c = ClearAhead(best, s);
+                    if (c > clearBest + .5f || (c > clearBest - .5f && Mathf.Abs(s - best.len / 2) < Mathf.Abs(sBest - best.len / 2))) { clearBest = Mathf.Max(c, clearBest); sBest = s; }
+                }
+            SpawnClear = clearBest;
+            var p = RoadNet.PointAt(best, sBest, out var t);
             pos = p + RoadNet.Right(t) * best.DriveLane;
             heading = Mathf.Atan2(t.x, t.y);
+        }
+
+        /// <summary>Tests: metres of asphalt straight ahead of the spawn point (capped at 70).</summary>
+        public float SpawnClear;
+
+        /// <summary>How far the dolmuş stays on asphalt driving straight from s metres along e in its lane (both sides of the body), up to 70 m.</summary>
+        float ClearAhead(RoadNet.Edge e, float s)
+        {
+            var p = RoadNet.PointAt(e, s, out var t); var r = RoadNet.Right(t);
+            var from = p + r * e.DriveLane;
+            for (float d = 0; d <= 70f; d += 2f)
+            {
+                var q = from + t * d;
+                if (!OnAsphalt(q + r * 1.2f, 0f) || !OnAsphalt(q - r * 1.2f, 0f)) return d;
+            }
+            return 70f;
         }
     }
 

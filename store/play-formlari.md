@@ -1,0 +1,69 @@
+# Play Console formları: yanıtlar (Sarı Dolmuş 1.0.0, Android)
+
+Hazırlandı: 29 Aralık 2026. Yanıtlar koddaki duruma göre; paketin izin listesi yayın AAB'sinden okunup bu dosyanın
+sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı kuruluş hesabı (Zeynel Abidin Gün).
+
+## Uygulama kaydı
+- Uygulama adı: **Sarı Dolmuş: Adana Sokakları** (varsayılan dil Türkçe – tr-TR). Cihazdaki ad "Sarı Dolmuş".
+  Mağazada "Sarı Dolmuş Minibüs Simülatörü" (Keşkül Games) ve "Hat Sahibi: Sarı Dolmuş Oyunu" adlı başka oyunlar var
+  (29 Ara 2026'da mağaza aramasında görüldü); karışmasın diye alt başlık "Adana Sokakları".
+- Tür: **Oyun**, ücretsiz. Kategori: **Simülasyon**. Etiketler: sürüş simülasyonu / araç.
+- İletişim e-postası: geliştirici hesabındaki adres. Web sitesi: https://finzora.ai (uygulama vitrini).
+- Gizlilik politikası: https://zeynelgun-afk.github.io/sari-dolmus-privacy/
+
+## Uygulama içeriği
+| Form | Yanıt | Dayanak |
+|---|---|---|
+| Gizlilik politikası | yukarıdaki adres | Sayfa yayında (29 Ara, HTTP 200). |
+| Uygulama erişimi | Tüm işlevler kısıtlama olmadan kullanılabilir | Giriş, hesap, kod yok. |
+| Reklamlar | Hayır | Reklam SDK'sı yok. |
+| İçerik derecelendirmesi | aşağıda | |
+| Hedef kitle | 13–15, 16–17, 18+ | 13 altı seçilmez (Aileler politikası devreye girmesin). Mağaza girişi çocukların ilgisini istemeden çeker mi: Hayır. |
+| Veri güvenliği | Veri toplanmıyor, paylaşılmıyor | Android sürümünde online oyun, sesli sohbet ve güncelleme denetimi kapalı; pakette internet ve mikrofon izni yok. Kayıt yalnız cihazda (`garaj.json`, PlayerPrefs). |
+| Reklam kimliği | Kullanmıyor | Manifestte `AD_ID` yok. |
+| Devlet uygulaması | Hayır | |
+| Finans özellikleri | Yok | Oyun içi "TL" oyun parasıdır, gerçek para değil; satın alma yok. |
+| Sağlık | Yok | |
+| Haber uygulaması | Hayır | |
+
+## İçerik derecelendirmesi (IARC anketi)
+- Kategori: Oyun.
+- Şiddet: **Evet, hafif.** Oyuncu dolmuşla yayaya çarparsa yaya düşer ve oyun biter; kan, yaralanma görüntüsü, ödül
+  yok (çarpmak cezadır). Anket ayrıntı sorarsa: gerçekçi olmayan / hafif şiddet, insan karakterlere karşı, kan yok,
+  ödüllendirilmiyor.
+- Korku, cinsellik, küfür, uyuşturucu/alkol/tütün, kumar, kaba mizah: Hayır. (Yolcular "Nerede kaldın kaptan" gibi
+  söylenir; küfür yok.)
+- Kullanıcılar etkileşiyor mu / içerik paylaşıyor mu: **Hayır** (Android sürümünde online yok).
+- Konum paylaşımı, dijital satın alma, kısıtsız internet: Hayır.
+- Beklenen sonuç: PEGI 3 ya da 7. Sonucu anket verir; burada tahmin.
+
+## Mağaza ayarları ve dağıtım
+- Ülkeler: bütün ülkeler. Oyun dili Türkçe; İngilizce mağaza girişinde bu açıkça yazıyor.
+- Cihaz türleri: telefon ve tablet. Chromebook, Android TV, Wear, Auto, XR: işaretlenmez (denenmedi).
+- Cihaz süzgeci: manifestteki Vulkan 1.1 şartı + Android 10 (API 29) + yalnız arm64. Cihaz kataloğunda ayrıca
+  RAM < 4 GB dışlama kuralı (oyun masaüstünde ~1,4 GB bellek kullanıyor).
+- Yönetilen yayınlama: **AÇIK** bırakılır. Gerçek telefonda deneme yapılmadan mağazada kendiliğinden yayına girmesin;
+  Zeynel dahili testten kurup dener, sonra "Yayınla" denir.
+- Kanallar: önce dahili test (liste "Zeynel"), aynı paket üretim kanalına, incelemeye gönderilir.
+
+## Mağaza girişi
+- Metinler: `store/metin/tr-TR.md`, `store/metin/en-US.md`.
+- Simge 512×512: `store/icon-512.png`. Özellik grafiği 1024×500: `store/feature-1024x500.png`.
+- Telefon ekran görüntüleri (16:9, 1920×1080): `store/ekran-goruntuleri/`.
+- Görseller oyunun kendi modellerinden Blender ile üretildi; yapay zekâ ile üretilmiş görsel yok.
+
+## Paket (yayın AAB'sinden okundu, 30 Aralık 2026)
+- Dosya: `Build/Android/SariDolmus-1.0.0.aab`, 133.631.348 bayt; SHA-256
+  `ad34cfb64a1c803bc48e89e9eeb1325a3fdb9f23eba0f7384c45f8db7a3cf933`. Yükleme anahtarıyla imzalı.
+- Sürüm 1.0.0, sürüm kodu 10000; en düşük Android 10 (API 29), hedef API 36; yalnız arm64-v8a; Vulkan 1.1 zorunlu.
+- İzinler: yok (manifestte hiç `uses-permission` satırı yok).
+- İndirme boyutu (bundletool, arm64 telefon): 107.550.925 bayt.
+- Öykünücüde (Android 15, 1080×2400) bu paketle: temiz kurulum, ilk açılış, kontak, gerçek haritada yağmur,
+  otomatik dokunmatik testi (`-sdTouchShots`) geçti. Gerçek telefonda denenmedi.
+
+## Konsolda gerçekleşen (30 Aralık 2026)
+- İçerik derecelendirmesi (IARC anketinin verdiği): ESRB Teen (13+), Brezilya 12+, bazı bölgelerde 16. Yukarıdaki
+  "PEGI 3 ya da 7" tahmini tutmadı: yayaya çarpma "insana karşı şiddet" sayıldı.
+- Ülkeler: tümü (178 hedef).
+- Tacirlik beyanı: Evet.
+- Telefon ekran görüntüleri: `store/ekran-goruntuleri/` içindeki ilk sekizi, bu sırayla.

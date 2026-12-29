@@ -82,7 +82,7 @@ namespace SariDolmus.EditorTools
         }
 
         /// <summary>PlayerSettings.SetBatchingForPlatform is internal; reach it by reflection (no public API in 6.6).</summary>
-        static bool DisableStaticBatching(BuildTarget target)
+        internal static bool DisableStaticBatching(BuildTarget target)
         {
             var t = typeof(PlayerSettings);
             var get = t.GetMethod("GetBatchingForPlatform", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);

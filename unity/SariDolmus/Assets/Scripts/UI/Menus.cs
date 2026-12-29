@@ -28,6 +28,13 @@ namespace SariDolmus
 
         /// <summary>Tests: open a page (0 none, 1 Ayarlar, 2 Nasıl oynanır) on a settings tab.</summary>
         public void TestPage(int p, int tab = 0) { page = (Page)p; settingsTab = tab; }
+        static Hud current;
+        /// <summary>Android's back key: close the open page (Ayarlar, Nasıl oynanır). False when none is open.</summary>
+        public static bool ClosePage()
+        {
+            if (current == null || current.page == Page.None) return false;
+            current.page = Page.None; return true;
+        }
 
         // ---------- start ----------
         /// <summary>Space/Enter may start the game: a driver name is set, no text field has the focus, no page is open.</summary>
@@ -36,7 +43,7 @@ namespace SariDolmus
 
         void TryIgnite()
         {
-            if (string.IsNullOrEmpty(GameSettings.PlayerName)) { key.Refuse(); focusName = true; return; }
+            if (!Game.Mobile && string.IsNullOrEmpty(GameSettings.PlayerName)) { key.Refuse(); focusName = true; return; }
             game.BeginIgnition();
         }
         bool focusName;
@@ -205,7 +212,7 @@ namespace SariDolmus
             Ui.DrawIcon(new Rect(rc.x + 12, rc.y + 11, 24, 24), icon, hover && clickable ? Ui.Yellow : Ui.Text);
             Ui.Label(new Rect(rc.x + 46, rc.y + 4, w - 50, 16), head, 12, Ui.Sub, true);
             Ui.Label(new Rect(rc.x + 46, rc.y + 20, w - 50, 22), value, 16, Ui.Text, true);
-            return clickable && GUI.Button(rc, GUIContent.none, GUIStyle.none);
+            return clickable && Ui.Tap(rc);
         }
 
         static void ChipTip(float W, float y, string s) => Ui.Shadowed(new Rect(W - 622, y - 26, 600, 20), s, 14, Ui.Text, true, 2);

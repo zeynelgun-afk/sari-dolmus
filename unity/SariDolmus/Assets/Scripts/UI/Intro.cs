@@ -130,6 +130,7 @@ namespace SariDolmus
         static bool AnyNewInput()
         {
 #if ENABLE_INPUT_SYSTEM
+            if (Game.Mobile && TouchControls.UiBegan) return true;
             var k = UnityEngine.InputSystem.Keyboard.current; var m = UnityEngine.InputSystem.Mouse.current;
             return (k != null && k.anyKey.wasPressedThisFrame) || (m != null && m.leftButton.wasPressedThisFrame);
 #else

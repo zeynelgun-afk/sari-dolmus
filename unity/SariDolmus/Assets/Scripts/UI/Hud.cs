@@ -85,7 +85,8 @@ namespace SariDolmus
 
         public void Init(Game g)
         {
-            game = g;
+            game = g; current = this;
+            if (Game.Mobile) useGUILayout = false;   // everything is placed by hand: skip IMGUI's layout pass on phones
             ClearToasts();   // statics outlive a scene reload
             mapRT = new RenderTexture(512, 512, 16) { name = "MapRT" };
             bigRT = new RenderTexture(1024, 1024, 16) { name = "MapRTBig" };
@@ -162,7 +163,7 @@ namespace SariDolmus
             // frames after a change, so the big map (M) is drawn once instead of every frame.
             bool still = game.Paused || game.MapOpen || game.ShopOpen || game.IsOver;
             if (still != mapStill || full != mapFull) { mapStill = still; mapFull = full; mapFresh = 2; }
-            bool draw = MapEveryFrame || mapFresh > 0 || (!still && (Time.frameCount & 1) == 0);
+            bool draw = MapEveryFrame || mapFresh > 0 || (!still && (Game.Mobile ? Time.frameCount % 3 == 0 : (Time.frameCount & 1) == 0));
             if (mapFresh > 0) mapFresh--;
             if (mapCam.enabled != draw) mapCam.enabled = draw;
         }
@@ -355,6 +356,7 @@ namespace SariDolmus
             hudScale = sc; hudW = W;
             // a click anywhere drops the text cursor (a text field that is clicked takes it back right after)
             if (Event.current.type == EventType.MouseDown) GUIUtility.keyboardControl = 0;
+            if (Game.Mobile) { MobileGUI(W, H); return; }   // phones: own layout around the on-screen controls (MobileHud.cs)
             if (!game.Started)
             {   // start screen: no driving HUD under it
                 StartScreen(W, H);
@@ -543,7 +545,7 @@ namespace SariDolmus
         public float NavLineWidth(string s) { if (navName == null) return -1; measureC.text = s; return navName.CalcSize(measureC).x; }
 
         /// <summary>Leave the game (the wallet and upgrades are saved by Shop.OnApplicationQuit).</summary>
-        static void Quit()
+        public static void Quit()
         {
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

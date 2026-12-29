@@ -38,6 +38,26 @@ namespace SariDolmus
         public static float DetailCullDistance => TestDetailCull > 0 ? TestDetailCull : Current == Level.Dusuk ? 45f : Current == Level.Orta ? 80f : float.MaxValue;
         public static float TestDetailCull;
 
+        // ---------- phones ----------
+        // Starting values for phones and tablets: estimates, not measured on a device (2026-12-29). A phone GPU has
+        // little fill rate and memory bandwidth and slows down when hot, so: fewer internal pixels per level (the HUD
+        // is drawn at full resolution either way), shorter and cheaper shadows, no SSAO below Yüksek, never motion
+        // blur, film grain, STP or the sharper-Yüksek steps. Otomatik starts at Düşük, needs a full minute of headroom
+        // to climb and stops at Orta; Yüksek only by choice.
+        static readonly float[] MobileBudget = { 1280 * 576, 1600 * 720, 1920 * 864 };
+        static readonly float[] MobileShadowDist = { 45f, 70f, 100f };
+        static readonly int[] MobileShadowRes = { 1024, 1024, 2048 }, MobileCascades = { 1, 2, 2 };
+        const float MobileClimbWait = 60f;
+        static Level AutoTop => Game.Mobile ? Level.Orta : Level.Yuksek;
+
+        static void ApplyMobile()
+        {
+            int i = (int)Current;
+            asset.renderScale = Mathf.Clamp(Mathf.Sqrt(MobileBudget[i] / Mathf.Max(1, Screen.width * Screen.height)), .4f, 1f);
+            asset.shadowDistance = MobileShadowDist[i]; asset.mainLightShadowmapResolution = MobileShadowRes[i]; asset.shadowCascadeCount = MobileCascades[i];
+            asset.upscalingFilter = UpscalingFilterSelection.FSR;
+        }
+
         static UniversalRenderPipelineAsset asset;
         static (float scale, float shadowDist, int shadowRes, int cascades) original;
         static bool saved;
@@ -54,10 +74,10 @@ namespace SariDolmus
                 Application.quitting += Restore;
             }
             Current = LevelForMode(GameSettings.Quality);
-            Settle(); climbWait = 20f; sinceClimb = 999f;
+            Settle(); climbWait = Game.Mobile ? MobileClimbWait : 20f; sinceClimb = 999f;
         }
 
-        static Level LevelForMode(int mode) => mode == 3 ? Level.Dusuk : mode == 2 ? Level.Orta : Level.Yuksek;   // 0 auto starts high
+        static Level LevelForMode(int mode) => mode == 3 ? Level.Dusuk : mode == 2 ? Level.Orta : mode == 0 && Game.Mobile ? Level.Dusuk : Level.Yuksek;   // 0 auto starts high (phones: low)
         static int ModeForLevel(Level l) => l == Level.Dusuk ? 3 : l == Level.Orta ? 2 : 1;
 
         /// <summary>G key: next fixed level (leaves the automatic mode), saved.</summary>
@@ -147,7 +167,7 @@ namespace SariDolmus
                 return;
             }
             slowRun = 0;
-            if (roomy && Current != Level.Yuksek)
+            if (roomy && Current < AutoTop)
             {
                 calm += WindowS;
                 if (calm >= climbWait) { sinceClimb = 0; Change(+1, $"{fps:F0} fps" + (work >= 0 ? $", work {work:F1} ms" : "") + $" for {calm:F0} s"); }
@@ -184,7 +204,8 @@ namespace SariDolmus
                 // upscaler: STP looks best but is heavy on integrated GPUs; FSR 1 cut GPU time ~34 % on Düşük
                 // (Iris Xe, 2880×1659, AutoShot A/B 2026-11-28). Yüksek keeps the project's STP.
                 asset.upscalingFilter = Current == Level.Yuksek ? originalUpscaler : UpscalingFilterSelection.FSR;
-                SetSsao(Current);
+                if (Game.Mobile) ApplyMobile();
+                SetSsao(Game.Mobile && Current == Level.Orta ? Level.Dusuk : Current);
             }
             if (cam != null)
             {
@@ -196,8 +217,8 @@ namespace SariDolmus
                 cam.farClipPlane = Current == Level.Dusuk ? 260f : Current == Level.Orta ? 400f : 600f;
                 // fog distance itself is driven by Atmosphere (weather), clamped to this far plane there
             }
-            if (blur != null) blur.active = Current != Level.Dusuk;
-            if (grain != null) grain.active = Current == Level.Yuksek;
+            if (blur != null) blur.active = Current != Level.Dusuk && !Game.Mobile;
+            if (grain != null) grain.active = Current == Level.Yuksek && !Game.Mobile;
             // alpha-clipped leaf shadows are costly (≈17 % of GPU time on Düşük in the same A/B): trees stop casting there
             Atmosphere.Current?.SetTreeShadows(Current != Level.Dusuk);
         }
@@ -213,7 +234,7 @@ namespace SariDolmus
         const float BoostUpMs = 11f, BoostDownMs = 14.5f;
         static int boost; static float boostCalm, boostBlock;
         static readonly bool testBoost = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdBoost") >= 0;
-        static bool BoostAllowed => Current == Level.Yuksek && (!GameSettings.IsTest || testBoost);
+        static bool BoostAllowed => !Game.Mobile && Current == Level.Yuksek && (!GameSettings.IsTest || testBoost);
         /// <summary>Tests / log: the current step (0 = the plain Yüksek budget).</summary>
         public static int BoostStep => boost;
         static float BoostPixels(int b) => Mathf.Min(Screen.width * (float)Screen.height, 1920f * 1080f * HighBudgetMul * BoostSteps[b]);
