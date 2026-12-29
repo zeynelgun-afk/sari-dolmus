@@ -67,3 +67,13 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
 - Ülkeler: tümü (178 hedef).
 - Tacirlik beyanı: Evet.
 - Telefon ekran görüntüleri: `store/ekran-goruntuleri/` içindeki ilk sekizi, bu sırayla.
+- Yapay zekâ beyanı: simge ve özellik grafiği "yapay zekâyla oluşturuldu" diye etiketlendi (2048 ve Rafta'daki gibi);
+  ekran görüntüleri oyunun kendi görüntüsü, etiketlenmedi.
+- Dahili test: 1.0.0 (kod 10000) 30 Ara 02:16'da yayında, test listesi "Zeynel". Katılma bağlantısı:
+  https://play.google.com/apps/internaltest/4700980878357274566
+- Form faktörü: Google'ın kendiliğinden açtığı "Google Play Games on PC" kapatıldı (dokunmatik sürüm, bilgisayarda
+  denenmedi). Android XR Google'ın varsayılanında kaldı.
+- Yönetilen yayınlama: AÇIK (kurulum adımları bitmeden açılamıyor; mağaza girişi kaydedilince açıldı).
+- Üretim: 1.0.0, tam kullanıma sunma, 177 ülke + dünyanın geri kalanı; 13 değişiklik 30 Ara 2026 ~02:25'te
+  incelemeye gönderildi. Onaydan sonra Yayın özeti → "Yayınla" denmeden mağazada görünmez.
+- Yapılmadı: cihaz kataloğunda RAM < 4 GB dışlama (katalog ayrı bir hizmet sözleşmesi kabul ettiriyor; Zeynel'e bırakıldı).
