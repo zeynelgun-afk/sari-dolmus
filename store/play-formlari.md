@@ -84,3 +84,17 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
   bütün satırları beklenen değerde, oyun bellekten atılmadı (kullanım 1,59 GB, boşta kalan ~0,38 GB); masaüstü
   projesi Unity'de 0 hatayla derlendi.
 - Yapılmadı: cihaz kataloğunda RAM < 4 GB dışlama (katalog ayrı bir hizmet sözleşmesi kabul ettiriyor; Zeynel'e bırakıldı).
+
+## 1.0.1 (30 Aralık 2026)
+- Neden: 1.0.0 onaylandıktan sonra üç görsel kusur düzeltildi (açılış ekranında palmiye gövdesi, kare kar taneleri,
+  duruşta takip kamerasına giren lamba direkleri; commit 8e4dcc9, sürüm 3963c11). 1.0.0 mağazada hiç yayınlanmadı.
+- Dosya: `Build/Android/SariDolmus-1.0.1.aab`, 133.668.809 bayt; SHA-256
+  `9bc7b42549dfda9d3e9f6de613d95343d31a8e204dfaa4d7a1d2001194449960`. Sürüm kodu 10001. Konsol tarayıcıda birleştirilen
+  dosyanın özetini yüklemeden önce aynı buldu.
+- Dahili test: 1.0.1 30 Ara 10:18'de yayında (1.0.0'ın yerini aldı). Konsol uyarısı yalnız "kod gösterme dosyası yok"
+  (1.0.0'daki ile aynı, zararsız).
+- Üretim: 1.0.1, tam kullanıma sunma (%100), aynı paket kitaplıktan eklendi; sürüm notları 1.0.0 ile aynı ("ilk
+  Android sürümü": 1.0.0 mağazaya hiç çıkmadığı için kullanıcının göreceği ilk sürüm bu). 30 Ara ~10:25'te incelemeye
+  gönderildi; konsol önce hızlı denetim yapıyor ("en fazla 14 dakika"), geçince Google incelemesine kendiliğinden gider.
+- Yayın özeti sayfasında 1.0.0'ın onaylı 13 değişikliği "yayınlanmaya hazır" olarak duruyor. **"13 değişikliği
+  yayınla"ya 1.0.1 onaylanmadan basılmaz**: basılırsa mağazaya düzeltmesiz 1.0.0 çıkar. Yönetilen yayınlama açık.
