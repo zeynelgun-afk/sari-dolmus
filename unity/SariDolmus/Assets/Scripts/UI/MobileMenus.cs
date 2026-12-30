@@ -161,6 +161,7 @@ namespace SariDolmus
         }
 
         static readonly string[] MobileTabs = { "Görüntü ve ses", "Dünya", "Oyun" };
+        static readonly string[] SteerFeels = { "Yumuşak", "Normal", "Keskin" };
         static readonly string[] MobileTimes = { "Otomatik", "Gündüz", "Gün batımı", "Gece", "Dolunay" };
         static readonly string[] MobileWeathers = { "Otomatik", "Bulutlu", "Güneşli", "Yağmur", "Kar", "Rüzgâr", "Fırtına" };
         static readonly Atmosphere.Weather[] MobileWeatherOf = { Atmosphere.Weather.Overcast, Atmosphere.Weather.Sunny, Atmosphere.Weather.Rain, Atmosphere.Weather.Snow, Atmosphere.Weather.Windy, Atmosphere.Weather.Storm };
@@ -184,7 +185,7 @@ namespace SariDolmus
             Ui.Label(new Rect(r.x + 32, r.y + 18, 160, 64), "Ayarlar", 28, Ui.Text, true);
             float tx = r.x + 170;
             settingsTab = Ui.Segmented(new Rect(tx, r.y + 18, closeX - tx - 28, 64), MobileTabs, settingsTab, 18);
-            int rows = settingsTab == 0 ? 3 : settingsTab == 1 ? 5 : 4;
+            int rows = settingsTab == 0 ? 3 : 5;
             mRowX = r.x + 32; mRowW = r.width - 64; mRowY = r.y + 100; mRowH = Mathf.Min(112, (r.height - 100 - 34) / rows);
             Ui.Label(new Rect(r.x + 32, r.yMax - 32, r.width - 64, 20), VersionText, 15, Ui.Sub, false, 2);
             var atm = game.atmosphere; bool world = false;
@@ -214,15 +215,17 @@ namespace SariDolmus
             }
             else
             {
-                bool ar = Ui.Switch(MobileRow(0, "Arcade yardımı", "Daha çok yol tutuşu, daha az kayma."), BusController.ArcadeAssist);
+                int sf = Ui.Segmented(MobileRow(0, "Direksiyon", "Parmağına ne kadar çabuk karşılık versin?"), SteerFeels, GameSettings.SteerFeel, 17);
+                if (sf != GameSettings.SteerFeel) GameSettings.SteerFeel = sf;
+                bool ar = Ui.Switch(MobileRow(1, "Arcade yardımı", "Daha çok yol tutuşu, daha az kayma."), BusController.ArcadeAssist);
                 if (ar != BusController.ArcadeAssist) BusController.ArcadeAssist = ar;
-                var hr = MobileRow(1, "İpuçları", "İlk oynayıştaki kısa ipuçları.");
+                var hr = MobileRow(2, "İpuçları", "İlk oynayıştaki kısa ipuçları.");
                 if (Ui.Button(new Rect(hr.x, hr.y, 250, hr.height), GameSettings.HintsSeen == 0 ? "Hepsi gösterilecek" : "Yeniden göster", Ui.Kind.Secondary, 17) && GameSettings.HintsSeen != 0)
                 { GameSettings.HintsSeen = 0; driveTime = 0; Toast("İpuçları yeniden gösterilecek", urgent: true); }
                 string name = string.IsNullOrEmpty(GameSettings.PlayerName) ? GameSettings.DefaultName : GameSettings.PlayerName;
-                var nr = MobileRow(2, "Şoför adı", "Sana nasıl seslenelim?");
+                var nr = MobileRow(3, "Şoför adı", "Sana nasıl seslenelim?");
                 if (PhoneText(new Rect(nr.x, nr.y, 330, nr.height), 1, name, "Adını yaz", out string typed)) GameSettings.PlayerName = string.IsNullOrWhiteSpace(typed) ? GameSettings.DefaultName : typed;
-                var cr = MobileRow(3, "Hile kodu", "Bildiğin bir kod varsa.");
+                var cr = MobileRow(4, "Hile kodu", "Bildiğin bir kod varsa.");
                 if (PhoneText(new Rect(cr.x, cr.y, 330, cr.height), 2, "", "Kodu yaz", out string c)) { code = c; TryCode(); }
             }
             if (world && atm != null) atm.OnSettingsChanged();

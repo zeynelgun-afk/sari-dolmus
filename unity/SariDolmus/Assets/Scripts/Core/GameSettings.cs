@@ -47,6 +47,9 @@ namespace SariDolmus
         public static float MasterVolume { get => Mathf.Clamp(Get("MasterVol", 100), 0, 100) / 100f; set => Set("MasterVol", Mathf.RoundToInt(Mathf.Clamp01(value) * 100)); }
         /// <summary>Street ambience 0..100 % (city hum, gulls, crickets, distant honks); 0 = silent.</summary>
         public static float AmbienceVolume { get => Mathf.Clamp(Get("AmbVol", 60), 0, 100) / 100f; set => Set("AmbVol", Mathf.RoundToInt(Mathf.Clamp01(value) * 100)); }
+        /// <summary>How eagerly the on-screen wheel answers the thumb (phones): 0 soft, 1 normal, 2 sharp
+        /// (TouchControls.SteerReachBy / SteerCurveBy).</summary>
+        public static int SteerFeel { get => Mathf.Clamp(Get("SteerFeel", 1), 0, 2); set => Set("SteerFeel", value); }
         /// <summary>First-play tips already shown (bit per Hints.Tip); kept across sessions.</summary>
         public static int HintsSeen { get => Get("Hints", 0); set => Set("Hints", value); }
         /// <summary>Tests open their scene themselves (BatchTools.PlaySnapshots -sdMap); never switch it.</summary>

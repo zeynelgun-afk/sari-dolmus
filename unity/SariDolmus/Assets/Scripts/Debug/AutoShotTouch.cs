@@ -84,6 +84,14 @@ namespace SariDolmus
             Log($"touch: analog right rim: axis {TouchControls.SteerAxis:F2} (expect 1.00)");
             TouchControls.TestTouch(1, hub + new Vector2(wheel.width * .25f * .92f, 0)); yield return null; yield return null;
             Log($"touch: analog half way right: axis {TouchControls.SteerAxis:F2} (expect {Mathf.Pow(Mathf.InverseLerp(.06f, 1f, .5f), 1.4f):F2})");
+            // the same thumb with the wheel set soft and sharp (Settings > Oyun > Direksiyon)
+            for (int f = 0; f < 3; f += 2)
+            {
+                GameSettings.SteerFeel = f; yield return null; yield return null;
+                float uf = .5f * .92f / TouchControls.SteerReachBy[f];
+                Log($"touch: analog half way right, feel {f}: axis {TouchControls.SteerAxis:F2} (expect {Mathf.Pow(Mathf.InverseLerp(.06f, 1f, uf), TouchControls.SteerCurveBy[f]):F2})");
+            }
+            GameSettings.SteerFeel = 1; yield return null; yield return null;
             TouchControls.TestTouch(1, hub + new Vector2(400, -200)); yield return null; yield return null;
             Log($"touch: analog far off the wheel, right: axis {TouchControls.SteerAxis:F2} look={Inp.MouseHeld} (expect 1.00 False)");
             TouchControls.TestTouch(1, new Vector2(2, hub.y)); yield return null; yield return null;

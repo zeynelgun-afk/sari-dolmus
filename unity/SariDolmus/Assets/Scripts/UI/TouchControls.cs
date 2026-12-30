@@ -54,7 +54,10 @@ namespace SariDolmus
         // The thumb's sideways distance from the middle of the wheel, as a share of its radius. Reach: full lock a little
         // inside the rim, so it is there before the thumb runs off the wheel. Dead: a thumb resting in the middle does not
         // make the van wander. Curve: finer near the middle (half way out steers about a third), for keeping a lane.
-        const float SteerReach = .92f, SteerDead = .06f, SteerCurve = 1.4f;
+        // Both follow Settings > Oyun > Direksiyon (GameSettings.SteerFeel: soft, normal, sharp): soft needs the whole
+        // radius and is finer still near the middle, sharp is linear and at full lock three quarters of the way out.
+        const float SteerDead = .06f;
+        public static readonly float[] SteerReachBy = { 1f, .92f, .78f }, SteerCurveBy = { 1.9f, 1.4f, 1f };
         // Landing within the first of these (share of the reach) the thumb's own spot is "straight"; from the second on
         // the hub is; blended in between.
         const float SteerOwnMiddle = .25f, SteerHubMiddle = .7f;
@@ -199,10 +202,11 @@ namespace SariDolmus
                         // Where "straight" is: a thumb that lands near the hub makes that spot the middle (nobody finds
                         // the exact centre without looking, and a few millimetres off would already steer); one that
                         // lands out on a side steers from the hub, so a touch on the left or right still turns that way.
-                        float reach = Wheel.width * .5f * SteerReach, off = slots[i].start.x - Wheel.center.x;
+                        int feel = GameSettings.SteerFeel;
+                        float reach = Wheel.width * .5f * SteerReachBy[feel], off = slots[i].start.x - Wheel.center.x;
                         float mid = Wheel.center.x + off * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SteerOwnMiddle, SteerHubMiddle, Mathf.Abs(off) / reach)));
                         float u = Mathf.Clamp((at.x - mid) / reach, -1, 1);
-                        steerAxis = Mathf.Sign(u) * Mathf.Pow(Mathf.InverseLerp(SteerDead, 1f, Mathf.Abs(u)), SteerCurve);
+                        steerAxis = Mathf.Sign(u) * Mathf.Pow(Mathf.InverseLerp(SteerDead, 1f, Mathf.Abs(u)), SteerCurveBy[feel]);
                         steerHeld = true;
                         break;
                     case Role.Pedal:   // one thumb can roll from the gas onto the brake
