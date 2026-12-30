@@ -258,7 +258,7 @@ namespace SariDolmus
         // ---------- how to play ----------
         static readonly (Ui.Icon icon, string text)[] TouchHelp =
         {
-            (Ui.Icon.Turn, "Direksiyonun sağına soluna bas, istersen kaydır"),
+            (Ui.Icon.Turn, "Direksiyonda parmağını kaydır; kaydırdıkça daha çok kırar"),
             (Ui.Icon.Pedals, "Uzun pedal gaz, geniş pedal fren. Dururken fren geri vitestir"),
             (Ui.Icon.HandBrake, "El freni; hızlıyken arka tarafı kaydırır"),
             (Ui.Icon.Signal, "Sinyal, ortada dörtlü. Dönüş bitince kendisi söner"),
@@ -270,7 +270,7 @@ namespace SariDolmus
         };
         static readonly (Ui.Icon icon, string text)[] TouchHelpCourier =
         {
-            (Ui.Icon.Turn, "Gidonun sağına soluna bas, istersen kaydır"),
+            (Ui.Icon.Turn, "Gidonda parmağını kaydır; kaydırdıkça daha çok kırar"),
             (Ui.Icon.Pedals, "Uzun pedal gaz, geniş pedal fren. Dururken fren geri iter"),
             (Ui.Icon.HandBrake, "İki fren birden"),
             (Ui.Icon.Signal, "Sinyal, ortada dörtlü. Dönüş bitince kendisi söner"),

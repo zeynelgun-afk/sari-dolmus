@@ -88,12 +88,15 @@ namespace SariDolmus
         public void Tick(float dt)
         {
             if (dt <= 0) return;
-            float steerIn = Locked || !InputEnabled ? 0 : ((Inp.Right ? 1 : 0) - (Inp.Left ? 1 : 0));
+            bool deaf = Locked || !InputEnabled;
+            float steerIn = deaf ? 0 : Inp.Steer;
             // speed-sensitive steering rate & range (heavy van: slower at speed)
             float speed = Mathf.Abs(V);
             float range = S.Bike ? BikeSteerRange(speed) : Mathf.Lerp(1f, .35f, Mathf.InverseLerp(5, 30, speed));
             if (!S.Bike && !LegacySteer) range = Mathf.Min(range, VanSteerRange(speed));
-            steerSmooth = Mathf.MoveTowards(steerSmooth, steerIn * range, dt * (steerIn == 0 ? (S.Bike ? 5f : 3.5f) : (S.Bike ? 3.4f : 2.2f)));
+            // a thumb on the on-screen wheel is proportional: the lock has to follow it, also back to the middle (the keys' 2.2/s felt like lag)
+            float rate = !deaf && Inp.SteerAnalog ? (S.Bike ? 3.4f : 4.5f) : steerIn == 0 ? (S.Bike ? 5f : 3.5f) : (S.Bike ? 3.4f : 2.2f);
+            steerSmooth = Mathf.MoveTowards(steerSmooth, steerIn * range, dt * rate);
             Steer = steerSmooth * S.MaxSteerDeg * Mathf.Deg2Rad;
             ReadState();
             Visuals(dt);

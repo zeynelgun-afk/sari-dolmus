@@ -801,7 +801,11 @@ namespace SariDolmus
             }
             bool inside = game.rig.InsideBus;
             rainAudio.volume = Mathf.MoveTowards(rainAudio.volume, rainAmt * (inside ? .5f : .3f) * (weather == Weather.Storm ? 1.3f : 1f), dt * .3f);
-            windAudio.volume = Mathf.MoveTowards(windAudio.volume, Mathf.Clamp01(gust - .2f) * (inside ? .18f : .45f), dt * .5f);
+            // Until 1.0.1 this was 0.45 outside (0.18 in the cab) whatever the ambience setting: in windy weather a steady
+            // -26 dBFS of noise, 16 dB over the city hum and louder than everything but the engine (Zeynel on the phone,
+            // 2026-12-30: "arkadaki rüzgar sesi çok rahatsız ediyor"). Now a third of that at the default 60 % ambience,
+            // and it follows the "Ortam sesi" slider down to silence.
+            windAudio.volume = Mathf.MoveTowards(windAudio.volume, Mathf.Clamp01(gust - .2f) * (inside ? .1f : .25f) * GameSettings.AmbienceVolume, dt * .5f);
             windAudio.pitch = .8f + gust * .35f;
 
             // road surface: wet in 20 s / dry in 60 s; snow settles in 40 s / melts in 120 s
@@ -876,18 +880,25 @@ namespace SariDolmus
             }
         }
 
-        /// <summary>Filtered-noise loop (rain hiss with drops, or a low wind rush), click-free at the seam.</summary>
+        /// <summary>3 s of filtered noise (rain: with drops) that loops without a seam: its end is cross-faded into its own
+        /// start (equal power). Until 1.0.1 both ends faded to silence, a dip every 3 s that made the wind pulse.</summary>
         static AudioClip NoiseLoop(string name, int seed, float smooth, float drops)
         {
-            int rate = 44100, n = rate * 3; var d = new float[n]; var rnd = new System.Random(seed); float lp = 0, lp2 = 0;
-            for (int i = 0; i < n; i++)
+            int rate = 44100, n = rate * 3, fade = rate / 4; var g = new float[n + fade]; var rnd = new System.Random(seed); float lp = 0, lp2 = 0;
+            for (int i = 0; i < g.Length; i++)
             {
                 float w = (float)rnd.NextDouble() - .5f;
                 lp += (w - lp) * smooth;
                 lp2 += (lp - lp2) * smooth;
                 float drop = drops > 0 && rnd.NextDouble() < drops ? ((float)rnd.NextDouble() - .5f) * 1.4f : 0;
-                float e = Mathf.Min(1, Mathf.Min(i, n - i) / 3000f);
-                d[i] = (drops > 0 ? lp * .5f + drop : lp2 * 9f) * e * .6f;
+                g[i] = (drops > 0 ? lp * .5f + drop : lp2 * 9f) * .6f;
+            }
+            var d = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float v = g[i];
+                if (i < fade) { float x = (float)i / fade; v = g[i] * Mathf.Sin(x * Mathf.PI / 2) + g[n + i] * Mathf.Cos(x * Mathf.PI / 2); }
+                d[i] = v;
             }
             var c = AudioClip.Create(name, n, 1, rate, false); c.SetData(d, 0); return c;
         }

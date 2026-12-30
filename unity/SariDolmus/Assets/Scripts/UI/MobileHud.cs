@@ -5,8 +5,8 @@ namespace SariDolmus
     /// <summary>
     /// The phone interface (Game.Mobile): the driving HUD laid out around the on-screen controls, and touch-sized
     /// versions of the menus. Same dark rounded plates and dolmuş yellow as the menus (UiKit). The controls look like
-    /// what they are: a steering wheel that turns with the front wheels, ribbed pedals that sink when pressed, a
-    /// dashboard with green tell-tales between them. Faint while idle, clear under a finger.
+    /// what they are: a steering wheel that follows the thumb (the front wheels when keys steer), ribbed pedals that
+    /// sink when pressed, a dashboard with green tell-tales between them. Faint while idle, clear under a finger.
     /// Taps come from TouchControls (Ui.Tap), so everything here is drawn and handled in the repaint event only.
     /// </summary>
     public partial class Hud
@@ -77,7 +77,9 @@ namespace SariDolmus
             // steering
             var wr = TouchControls.Wheel; float d = wr.width;
             Ui.Plate(wr, PadFill, d / 2);
-            float turn = sketch ? 0 : Mathf.Clamp(game.bus.Steer * Mathf.Rad2Deg * 2.6f, -110, 110);
+            // whichever is further: at speed the front wheels turn only a little, the drawn wheel still follows the thumb
+            float byThumb = TouchControls.SteerShown * 100f, byWheels = Mathf.Clamp(game.bus.Steer * Mathf.Rad2Deg * 2.6f, -110, 110);
+            float turn = sketch ? 0 : Mathf.Abs(byThumb) > Mathf.Abs(byWheels) ? byThumb : byWheels;
             if (Game.Courier)
             {   // the scooter has handlebars
                 Ui.Plate(wr, PadRim, d / 2, 2);
@@ -339,7 +341,7 @@ namespace SariDolmus
         // ---------- first-play tips ----------
         static readonly string[] MobileTipText =
         {
-            "Sağdaki uzun pedal gaz, yanındaki fren. Direksiyon solda: parmağını kaldırmadan bir yandan ötekine kaydırabilirsin.",
+            "Sağdaki uzun pedal gaz, yanındaki fren. Direksiyon solda: parmağını ne kadar yana kaydırırsan o kadar kırar.",
             "Üstteki ok yolcunun durağını gösterir. Mini haritaya dokununca büyük harita ve rota açılır.",
             "Yeşil halkanın içinde dur: kapı kendiliğinden açılır, yolcular biner.",
             "Yolcuyu turuncu halkalı durağa götür ve dur. Halka turuncu-yeşilse önce inen iner, sonra bekleyen biner.",

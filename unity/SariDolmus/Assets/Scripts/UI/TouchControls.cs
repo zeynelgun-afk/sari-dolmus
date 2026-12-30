@@ -14,7 +14,8 @@ namespace SariDolmus
         static bool Has(string a) => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), a) >= 0;
     }
 
-    /// <summary>On-screen controls. The first five are held, the rest fire once when the finger lands.</summary>
+    /// <summary>On-screen controls. The first five are held, the rest fire once when the finger lands. Left / Right are the
+    /// two sides of one steering wheel: held while it is turned that way (how far: TouchControls.SteerAxis).</summary>
     public enum Pad { Gas, Brake, Left, Right, Hand, Horn, SignalLeft, SignalRight, Hazard, Camera, Shop, Map, Pause, Next, Count }
 
     /// <summary>
@@ -22,6 +23,9 @@ namespace SariDolmus
     /// the one(s) that look around. Raw touches (EnhancedTouch), not IMGUI events, for two reasons: gas + steering + horn
     /// must work at the same time, and with the new Input System alone IMGUI is not promised any touch events, so the
     /// menus (Ui.Tap) read the finger from here as well.
+    /// Steering is proportional: the further the thumb slides from the middle of the wheel (or from where it landed, if
+    /// that was near the middle), the more it steers. The finger
+    /// that landed on the wheel keeps it until it is lifted, wherever it slides.
     /// Everything is worked out once per frame by whoever asks first (Game, TurnSignals, DriverArms and Courier read the
     /// same one-frame events). Positions are in HUD units: 720 high, origin top left. The Hud draws the controls
     /// (UI/MobileHud.cs) from the rectangles laid out here.
@@ -47,6 +51,21 @@ namespace SariDolmus
         public static bool Held(Pad p) { if (!Phone.On) return false; Refresh(); return (held & (1 << (int)p)) != 0; }
         public static bool Down(Pad p) { if (!Phone.On) return false; Refresh(); return (down & (1 << (int)p)) != 0; }
 
+        // The thumb's sideways distance from the middle of the wheel, as a share of its radius. Reach: full lock a little
+        // inside the rim, so it is there before the thumb runs off the wheel. Dead: a thumb resting in the middle does not
+        // make the van wander. Curve: finer near the middle (half way out steers about a third), for keeping a lane.
+        const float SteerReach = .92f, SteerDead = .06f, SteerCurve = 1.4f;
+        // Landing within the first of these (share of the reach) the thumb's own spot is "straight"; from the second on
+        // the hub is; blended in between.
+        const float SteerOwnMiddle = .25f, SteerHubMiddle = .7f;
+        static float steerAxis, steerShown; static bool steerHeld;
+        /// <summary>-1 (full left) .. +1 (full right), proportional to the thumb; 0 without a finger on the wheel.</summary>
+        public static float SteerAxis { get { if (!Phone.On) return 0; Refresh(); return steerAxis; } }
+        /// <summary>A finger has the steering wheel (also when it rests in the middle).</summary>
+        public static bool SteerHeld { get { if (!Phone.On) return false; Refresh(); return steerHeld && Active; } }
+        /// <summary>SteerAxis eased like Press, back to 0 after the finger is lifted (drawing only).</summary>
+        public static float SteerShown { get { Refresh(); return steerShown; } }
+
         static bool lookHeld; static Vector2 lookDelta; static float pinch;
         public static bool LookHeld { get { Refresh(); return lookHeld; } }
         public static Vector2 LookDelta { get { Refresh(); return lookDelta; } }
@@ -64,12 +83,12 @@ namespace SariDolmus
         /// <summary>The driving controls are on screen: not in a menu, the map, the shop or after the game is over.</summary>
         public static bool Active => owner != null && owner.Started && !owner.Paused && !owner.MapOpen && !owner.ShopOpen && !owner.IsOver;
 
-        public static void Attach(Game g) { owner = g; held = down = 0; ui = -1; for (int i = 0; i < Max; i++) slots[i] = default; laidW = 0; }
+        public static void Attach(Game g) { owner = g; held = down = 0; steerAxis = steerShown = 0; steerHeld = false; ui = -1; for (int i = 0; i < Max; i++) slots[i] = default; laidW = 0; }
 
         // ---------- layout ----------
         public static readonly Rect[] Box = new Rect[(int)Pad.Count];     // drawn
         static readonly Rect[] hit = new Rect[(int)Pad.Count];            // touched: a little larger, out to the screen edge
-        /// <summary>0..1 per control, eased: how far it is pressed (drawing only).</summary>
+        /// <summary>0..1 per control, eased: how far it is pressed, Left / Right how far the wheel is turned that way (drawing only).</summary>
         public static readonly float[] Press = new float[(int)Pad.Count];
         public static float Sc = 1, W = 1280;
         public const float H = 720;
@@ -97,7 +116,7 @@ namespace SariDolmus
             K = Mathf.Clamp(76f / mm, .7f, 1f);
             float x0 = InL + 26, x1 = W - InR - 26, y1 = H - InB - 22;
 
-            // left: the steering wheel (its halves steer), the indicators above it
+            // left: the steering wheel (one hit area, in two halves), the indicators above it
             float d = 216 * K;
             Wheel = new Rect(x0, y1 - d, d, d);
             Box[(int)Pad.Left] = new Rect(x0, y1 - d, d / 2, d); Box[(int)Pad.Right] = new Rect(x0 + d / 2, y1 - d, d / 2, d);
@@ -164,7 +183,7 @@ namespace SariDolmus
                 if (slots[i].used && !slots[i].seen && !slots[i].ended) { slots[i].down = false; slots[i].ended = true; }
 
             bool active = Active;
-            int nowHeld = 0; down = 0; lookHeld = false; lookDelta = Vector2.zero; pinch = 0;
+            int nowHeld = 0; down = 0; steerAxis = 0; steerHeld = false; lookHeld = false; lookDelta = Vector2.zero; pinch = 0;
             int look1 = -1, look2 = -1;
             if (ui >= 0 && !slots[ui].used) ui = -1;
             for (int i = 0; i < Max; i++)
@@ -176,9 +195,15 @@ namespace SariDolmus
                 var at = slots[i].pos;
                 switch (slots[i].role)
                 {
-                    case Role.Steer:   // slide between the halves; off the wheel lets go
-                        if (Grow(Wheel, 60 * K).Contains(at) || hit[(int)Pad.Left].Contains(at) || hit[(int)Pad.Right].Contains(at))
-                            nowHeld |= 1 << (int)(at.x < Wheel.center.x ? Pad.Left : Pad.Right);
+                    case Role.Steer:   // proportional; sliding off the wheel stays at full lock, only lifting lets go
+                        // Where "straight" is: a thumb that lands near the hub makes that spot the middle (nobody finds
+                        // the exact centre without looking, and a few millimetres off would already steer); one that
+                        // lands out on a side steers from the hub, so a touch on the left or right still turns that way.
+                        float reach = Wheel.width * .5f * SteerReach, off = slots[i].start.x - Wheel.center.x;
+                        float mid = Wheel.center.x + off * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SteerOwnMiddle, SteerHubMiddle, Mathf.Abs(off) / reach)));
+                        float u = Mathf.Clamp((at.x - mid) / reach, -1, 1);
+                        steerAxis = Mathf.Sign(u) * Mathf.Pow(Mathf.InverseLerp(SteerDead, 1f, Mathf.Abs(u)), SteerCurve);
+                        steerHeld = true;
                         break;
                     case Role.Pedal:   // one thumb can roll from the gas onto the brake
                         if (Grow(hit[(int)Pad.Gas], 14 * K).Contains(at) && at.x >= hit[(int)Pad.Gas].x) nowHeld |= 1 << (int)Pad.Gas;
@@ -188,6 +213,7 @@ namespace SariDolmus
                     case Role.Look: if (look1 < 0) look1 = i; else if (look2 < 0) look2 = i; break;
                 }
             }
+            if (steerAxis < -.02f) nowHeld |= 1 << (int)Pad.Left; else if (steerAxis > .02f) nowHeld |= 1 << (int)Pad.Right;
             held = nowHeld;
             if (look1 >= 0)
             {
@@ -201,13 +227,18 @@ namespace SariDolmus
                 }
             }
             float ease = Mathf.Min(1, Time.unscaledDeltaTime * 18f);
+            steerShown += (steerAxis - steerShown) * ease;
             for (int i = 0; i < Press.Length; i++)
             {
                 bool on = (held & (1 << i)) != 0;
                 if (!on && active && i > (int)Pad.Hand)
                     for (int f = 0; f < Max; f++) if (slots[f].down && slots[f].role == Role.Tap && (int)slots[f].pad == i) on = true;
                 if ((down & (1 << i)) != 0) Press[i] = 1;
-                else Press[i] += ((on ? 1 : 0) - Press[i]) * ease;
+                else
+                {
+                    float to = i == (int)Pad.Left ? Mathf.Max(0, -steerAxis) : i == (int)Pad.Right ? Mathf.Max(0, steerAxis) : on ? 1 : 0;
+                    Press[i] += (to - Press[i]) * ease;
+                }
             }
         }
 

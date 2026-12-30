@@ -17,13 +17,20 @@ namespace SariDolmus
         public struct AutoKeys { public bool up, down, left, right, brake; }
         public static AutoKeys Auto;
 
+        /// <summary>-1 (left) .. +1 (right): keys and scripted input all the way, a thumb on the on-screen wheel proportionally.</summary>
+        public static float Steer => KeyLeft || KeyRight ? (KeyRight ? 1 : 0) - (KeyLeft ? 1 : 0) : TouchControls.SteerAxis;
+        /// <summary>A thumb has the on-screen wheel (also in the middle, where Steer is 0) and no key overrides it.</summary>
+        public static bool SteerAnalog => !KeyLeft && !KeyRight && TouchControls.SteerHeld;
+
 #if ENABLE_INPUT_SYSTEM
         static bool K(Key k) => Keyboard.current != null && Keyboard.current[k].isPressed;
         static bool D(Key k) => Keyboard.current != null && Keyboard.current[k].wasPressedThisFrame;
         public static bool Up => Auto.up || K(Key.W) || K(Key.UpArrow) || TouchControls.Held(Pad.Gas);
         public static bool Down => Auto.down || K(Key.S) || K(Key.DownArrow) || TouchControls.Held(Pad.Brake);
-        public static bool Left => Auto.left || K(Key.A) || K(Key.LeftArrow) || TouchControls.Held(Pad.Left);
-        public static bool Right => Auto.right || K(Key.D) || K(Key.RightArrow) || TouchControls.Held(Pad.Right);
+        static bool KeyLeft => Auto.left || K(Key.A) || K(Key.LeftArrow);
+        static bool KeyRight => Auto.right || K(Key.D) || K(Key.RightArrow);
+        public static bool Left => KeyLeft || TouchControls.Held(Pad.Left);
+        public static bool Right => KeyRight || TouchControls.Held(Pad.Right);
         public static bool Brake => Auto.brake || K(Key.Space) || TouchControls.Held(Pad.Hand);
         public static bool CamL => false;   // Q / E are the indicators now; free look is mouse drag
         public static bool CamR => false;
@@ -53,8 +60,10 @@ namespace SariDolmus
 #else
         public static bool Up => Auto.up || Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) || TouchControls.Held(Pad.Gas);
         public static bool Down => Auto.down || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) || TouchControls.Held(Pad.Brake);
-        public static bool Left => Auto.left || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) || TouchControls.Held(Pad.Left);
-        public static bool Right => Auto.right || Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) || TouchControls.Held(Pad.Right);
+        static bool KeyLeft => Auto.left || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
+        static bool KeyRight => Auto.right || Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+        public static bool Left => KeyLeft || TouchControls.Held(Pad.Left);
+        public static bool Right => KeyRight || TouchControls.Held(Pad.Right);
         public static bool Brake => Auto.brake || Input.GetKey(KeyCode.Space) || TouchControls.Held(Pad.Hand);
         public static bool CamL => false;
         public static bool CamR => false;

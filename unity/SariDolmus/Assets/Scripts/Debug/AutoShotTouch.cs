@@ -75,6 +75,30 @@ namespace SariDolmus
             Log($"touch: gas + right: heading {Mathf.DeltaAngle(h0 * Mathf.Rad2Deg, bus.H * Mathf.Rad2Deg):F0} deg, steer {bus.Steer * Mathf.Rad2Deg:F0} deg, up={Inp.Up} right={Inp.Right} left={Inp.Left} (expect > 0, True True False)");
             TouchControls.TestTouch(1, Pad.Left); yield return Wait(.6f);   // slid across without lifting
             Log($"touch: slid to the left half: steer {bus.Steer * Mathf.Rad2Deg:F0} deg, right={Inp.Right} left={Inp.Left} (expect < 0, False True)");
+            // proportional steering: a finger that lands on the hub and is not lifted again
+            var wheel = TouchControls.Wheel; var hub = wheel.center;
+            TouchControls.TestLift(1); yield return null; yield return null;
+            TouchControls.TestTouch(1, hub); yield return null; yield return null;
+            Log($"touch: analog middle: axis {TouchControls.SteerAxis:F2}, held={TouchControls.SteerHeld} left={Inp.Left} right={Inp.Right} (expect 0.00, True False False)");
+            TouchControls.TestTouch(1, hub + new Vector2(wheel.width * .5f, 0)); yield return null; yield return null;
+            Log($"touch: analog right rim: axis {TouchControls.SteerAxis:F2} (expect 1.00)");
+            TouchControls.TestTouch(1, hub + new Vector2(wheel.width * .25f * .92f, 0)); yield return null; yield return null;
+            Log($"touch: analog half way right: axis {TouchControls.SteerAxis:F2} (expect {Mathf.Pow(Mathf.InverseLerp(.06f, 1f, .5f), 1.4f):F2})");
+            TouchControls.TestTouch(1, hub + new Vector2(400, -200)); yield return null; yield return null;
+            Log($"touch: analog far off the wheel, right: axis {TouchControls.SteerAxis:F2} look={Inp.MouseHeld} (expect 1.00 False)");
+            TouchControls.TestTouch(1, new Vector2(2, hub.y)); yield return null; yield return null;
+            Log($"touch: analog past the left rim: axis {TouchControls.SteerAxis:F2} (expect -1.00)");
+            yield return Wait(.5f);
+            Log($"touch: analog left for 0.5 s: steer {bus.Steer * Mathf.Rad2Deg:F1} deg (expect < 0)");
+            // a thumb that lands a little beside the hub: that spot is "straight"; one that lands on the rim steers at once
+            TouchControls.TestLift(1); yield return null; yield return null;
+            TouchControls.TestTouch(1, hub + new Vector2(wheel.width * .1f, 0)); yield return null; yield return null;
+            Log($"touch: analog landed beside the hub: axis {TouchControls.SteerAxis:F2}, held={TouchControls.SteerHeld} (expect 0.00, True)");
+            TouchControls.TestTouch(1, hub + new Vector2(wheel.width * (.1f + .25f * .92f), 0)); yield return null; yield return null;
+            Log($"touch: analog slid half way from there: axis {TouchControls.SteerAxis:F2} (expect {Mathf.Pow(Mathf.InverseLerp(.06f, 1f, .5f), 1.4f):F2})");
+            TouchControls.TestLift(1); yield return null; yield return null;
+            TouchControls.TestTouch(1, hub - new Vector2(wheel.width * .5f, 0)); yield return null; yield return null;
+            Log($"touch: analog landed on the left rim: axis {TouchControls.SteerAxis:F2} (expect -1.00)");
             TouchControls.TestLift(1);
             TouchControls.TestTouch(0, Pad.Brake); yield return Wait(.3f);   // rolled from the gas onto the brake
             Log($"touch: rolled onto the brake: up={Inp.Up} down={Inp.Down} (expect False True)");
