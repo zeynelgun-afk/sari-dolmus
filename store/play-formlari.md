@@ -99,3 +99,14 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
 - Sonuç: gönderim 2 (30 Ara 10:20) en çok 17 dakika içinde "Yayınlanmaya hazır" oldu (Gönderim etkinliği sayfasından
   okundu, 10:37). Yayın özeti'ndeki "13 değişikliği yayınla" listesinde artık üretim satırı **1.0.1**; 1.0.0 listede
   yok. Yönetilen yayınlama açık, düğmeye basılmadı.
+
+## 1.0.2 (30 Aralık 2026) — derlendi, Play'e YÜKLENMEDİ
+- Neden: Zeynel 1.0.1'i telefonda oynadı; iki geri bildirim: "direksiyonu kullanmak zor", "arkadaki rüzgar sesi çok
+  rahatsız ediyor". Düzeltme commit f5fae11 (orantılı direksiyon; hava rüzgârı sesi 0,25 × Ortam sesi, döngü dikişsiz).
+- Dosya: `Build/Android/SariDolmus-1.0.2.aab`, 133.674.622 bayt; SHA-256
+  `3357a575496f8bdeb86803661c4995ebe4b98a77d0020b187e4ef24c0f131f9b`. Sürüm kodu 10002.
+- Deneme: yalnız öykünücüde (bundletool ile kuruldu, gerçek haritada dokunmatik test dizisinin bütün satırları tuttu,
+  `touch: analog …` dahil). Gerçek telefonda denenmedi; ses dinlenerek ölçülmedi (öykünücü sessiz).
+- Konsol: dahili test kanalında "Yeni sürüm oluştur" sayfası açıldı, 15 parçadan 12'si tarayıcıya aktarıldı; kalan
+  üçünü otomatik izin denetimi durdurdu (Zeynel yüklemeyi açıkça istememişti). Hiçbir şey kaydedilmedi: dahili testte
+  ve üretimde hâlâ 1.0.1 var. Yükleme Zeynel'in onayını bekliyor.
