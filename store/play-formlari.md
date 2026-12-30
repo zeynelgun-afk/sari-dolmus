@@ -96,6 +96,6 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
 - Üretim: 1.0.1, tam kullanıma sunma (%100), aynı paket kitaplıktan eklendi; sürüm notları 1.0.0 ile aynı ("ilk
   Android sürümü": 1.0.0 mağazaya hiç çıkmadığı için kullanıcının göreceği ilk sürüm bu). 30 Ara ~10:25'te incelemeye
   gönderildi; konsol önce hızlı denetim yapıyor ("en fazla 14 dakika"), geçince Google incelemesine kendiliğinden gider.
-- Sonuç: gönderim 2 (30 Ara 10:20) yaklaşık 20 dakika içinde "Yayınlanmaya hazır" oldu (Gönderim etkinliği sayfasından
-  okundu, ~10:45). Yayın özeti'ndeki "13 değişikliği yayınla" listesinde artık üretim satırı **1.0.1**; 1.0.0 listede
+- Sonuç: gönderim 2 (30 Ara 10:20) en çok 17 dakika içinde "Yayınlanmaya hazır" oldu (Gönderim etkinliği sayfasından
+  okundu, 10:37). Yayın özeti'ndeki "13 değişikliği yayınla" listesinde artık üretim satırı **1.0.1**; 1.0.0 listede
   yok. Yönetilen yayınlama açık, düğmeye basılmadı.
