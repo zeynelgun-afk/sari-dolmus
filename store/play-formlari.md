@@ -100,15 +100,19 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
   okundu, 10:37). Yayın özeti'ndeki "13 değişikliği yayınla" listesinde artık üretim satırı **1.0.1**; 1.0.0 listede
   yok. Yönetilen yayınlama açık, düğmeye basılmadı.
 
-## 1.0.2 (30 Aralık 2026) — derlendi, Play'e YÜKLENMEDİ
+## 1.0.2 (30 Aralık 2026) — dahili testte; üretimde hâlâ 1.0.1
 - Neden: Zeynel 1.0.1'i telefonda oynadı; iki geri bildirim: "direksiyonu kullanmak zor", "arkadaki rüzgar sesi çok
-  rahatsız ediyor". Düzeltme commit f5fae11 (orantılı direksiyon; hava rüzgârı sesi 0,25 × Ortam sesi, döngü dikişsiz).
+  rahatsız ediyor". Düzeltme commit f5fae11 (orantılı direksiyon; hava rüzgârı sesi 0,25 × Ortam sesi, döngü dikişsiz)
+  ve e56a34a (Ayarlar → Oyun → Direksiyon: Yumuşak / Normal / Keskin).
 - Dosya: `Build/Android/SariDolmus-1.0.2.aab`, 133.676.416 bayt; SHA-256
-  `fbd361443a3f4d5f00ba17a37cad5263dfe364f9b4cf51a26a05d56045777f2b`. Sürüm kodu 10002. (30 Ara 12:14'te yeniden
-  derlendi: Ayarlar → Oyun → Direksiyon hassasiyeti eklendi. İlk derlemenin özeti 3357a575… idi; o paket hiçbir yere
-  yüklenmedi, tarayıcıya aktarılan 12 parçası artık eski.)
+  `fbd361443a3f4d5f00ba17a37cad5263dfe364f9b4cf51a26a05d56045777f2b`. Sürüm kodu 10002. Konsol tarayıcıda birleştirilen
+  dosyanın özetini yüklemeden önce aynı buldu. (12:14 derlemesi; hassasiyet ayarından önceki ilk derleme 3357a575…
+  hiçbir yere yüklenmedi.)
 - Deneme: yalnız öykünücüde (bundletool ile kuruldu, gerçek haritada dokunmatik test dizisinin bütün satırları tuttu,
-  `touch: analog …` dahil). Gerçek telefonda denenmedi; ses dinlenerek ölçülmedi (öykünücü sessiz).
-- Konsol: dahili test kanalında "Yeni sürüm oluştur" sayfası açıldı, 15 parçadan 12'si tarayıcıya aktarıldı; kalan
-  üçünü otomatik izin denetimi durdurdu (Zeynel yüklemeyi açıkça istememişti). Hiçbir şey kaydedilmedi: dahili testte
-  ve üretimde hâlâ 1.0.1 var. Yükleme Zeynel'in onayını bekliyor.
+  `touch: analog …` ve `feel 0/2` dahil; ayar sayfası ekran görüntüsüyle denetlendi, seçim yeniden açılışta kayıtlı).
+  Gerçek telefonda denenmedi; ses dinlenerek ölçülmedi (öykünücü sessiz).
+- Dahili test: Zeynel "tamam yükle" dedi; 1.0.2 30 Ara 12:24'te yayında (1.0.1'in yerini aldı). Uyarı yalnız "kod
+  gösterme dosyası yok". Sürüm notu: "Direksiyon artık parmağını kaydırdıkça kırıyor; hassasiyetini Ayarlar'dan
+  seçebilirsin. Rüzgâr sesi kısıldı." (+ en-US).
+- Üretim: dokunulmadı. Onaylı bekleyen sürüm hâlâ 1.0.1 (bu düzeltmeler onda yok); 1.0.2'yi üretime koymak yeni
+  inceleme ister ve Zeynel'in ayrı onayını bekler. "Yayınla"ya basılmadı.
