@@ -68,7 +68,8 @@ namespace SariDolmus
         /// <summary>AutoShot runs must not depend on (or change) the player's settings.</summary>
         static readonly bool Test = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdShots") >= 0
                                     || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdSweep") >= 0   // map sweep (AutoShot)
-                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdTouchShots") >= 0;   // phone interface (AutoShotTouch)
+                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdTouchShots") >= 0   // phone interface (AutoShotTouch)
+                                    || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sdCamShots") >= 0;   // camera and snow (AutoShotCam)
         // read every frame (Atmosphere.AutoTick): cached, PlayerPrefs only on first read and on change (no per-frame garbage)
         static readonly System.Collections.Generic.Dictionary<string, int> cache = new System.Collections.Generic.Dictionary<string, int>();
         static int Get(string k, int def)

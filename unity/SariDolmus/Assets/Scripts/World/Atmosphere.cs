@@ -227,8 +227,9 @@ namespace SariDolmus
         /// inside of or that crosses the line between them; show them again ~0.4 s after they are clear. `cam` null:
         /// everything back (cab views).
         /// </summary>
-        public void ClearCrowns(Vector3? camPos, Vector3 focus)
+        public void ClearCrowns(Vector3? camPos, Vector3 focus, Vector3 nose = default, Vector3 tail = default)
         {
+            int lines = nose != tail ? 3 : 1;   // the van's ends as well: a palm trunk stood in front of its tail on the start screen
             if (crowns == null) { if (trees.Count == 0) return; BuildCrowns(); }
             float now = Time.unscaledTime;
             if (camPos is Vector3 cam)
@@ -239,15 +240,16 @@ namespace SariDolmus
                     ref var c = ref crowns[i];
                     if (c.rs == null || c.x < mnx || c.x > mxx || c.z < mnz || c.z > mxz) continue;
                     bool hit = false;
-                    for (int s = 0; s <= 10 && !hit; s++)
+                    for (int q = 0; q < 21 * lines && !hit; q++)   // every ~0.6 m: at 1.2 m a trunk slipped between two samples
                     {
-                        var p = Vector3.Lerp(cam, focus, s / 10f);
+                        int line = q / 21, s = q % 21;
+                        var p = Vector3.Lerp(cam, line == 0 ? focus : line == 1 ? nose : tail, s / 20f);
                         float pad = s == 0 ? .8f : 0f;   // the lens itself gets a margin (near-plane leaves)
                         if (p.y > c.y1 + pad) continue;
                         // under the crown only the trunk is in the way (a palm trunk standing between the lens and the van)
                         bool low = p.y < c.y0 - pad;
                         float dx = p.x - (low ? c.tx : c.x), dz = p.z - (low ? c.tz : c.z);
-                        float rr = low ? (s < 9 ? .7f : 0f) : c.r + pad;
+                        float rr = low ? (s < 18 ? .7f : 0f) : c.r + pad;
                         hit = dx * dx + dz * dz < rr * rr;
                     }
                     if (!hit) continue;
@@ -314,8 +316,8 @@ namespace SariDolmus
         {
             snowFx = Particles("Snow", 9000, out var pr);
             var main = snowFx.main; main.startLifetime = 8f; main.startSpeed = 0;
-            main.startSize = new ParticleSystem.MinMaxCurve(.05f, .11f);
-            main.startColor = new Color(.97f, .98f, 1f, .95f);
+            main.startSize = new ParticleSystem.MinMaxCurve(.06f, .13f);
+            main.startColor = new Color(.97f, .98f, 1f, 1f);
             main.prewarm = true;
             // spawn through the whole volume around the camera: a thin spawn layer showed up as a white band
             var em = snowFx.emission; em.rateOverTime = 1100;
@@ -324,7 +326,31 @@ namespace SariDolmus
             vel.x = new ParticleSystem.MinMaxCurve(.3f); vel.y = new ParticleSystem.MinMaxCurve(-1.5f); vel.z = new ParticleSystem.MinMaxCurve(.2f);
             var noise = snowFx.noise; noise.enabled = true; noise.strength = .6f; noise.frequency = .4f; noise.scrollSpeed = .3f;
             pr.renderMode = ParticleSystemRenderMode.Billboard;
-            pr.maxParticleSize = .006f;   // a flake passing the lens filled the frame with a white band
+            pr.maxParticleSize = .0075f;   // a flake passing the lens filled the frame with a white band
+            // round, soft-edged flakes (2026-12-30): the shared particle material has no texture, every flake was a
+            // hard white square. A disc covers ~60 % of its quad, hence the slightly larger sizes above.
+            var m = new Material(pr.sharedMaterial) { name = "SnowFlake" };
+            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", FlakeTexture()); else m.mainTexture = FlakeTexture();
+            pr.sharedMaterial = m;
+        }
+
+        static Texture2D flakeTex;
+        /// <summary>White disc, opaque to 55 % of its radius, fading to nothing at the rim (mip-mapped: far flakes are 2–3 pixels).</summary>
+        static Texture2D FlakeTexture()
+        {
+            if (flakeTex) return flakeTex;
+            const int S = 32;
+            var px = new Color32[S * S];
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++)
+                {
+                    float dx = (x + .5f) / S * 2 - 1, dy = (y + .5f) / S * 2 - 1;
+                    float a = 1f - Mathf.SmoothStep(.55f, .97f, Mathf.Sqrt(dx * dx + dy * dy));
+                    px[y * S + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255));
+                }
+            flakeTex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "SnowFlake", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+            flakeTex.SetPixels32(px); flakeTex.Apply(true, true);
+            return flakeTex;
         }
 
         void BuildLeaves()

@@ -7,7 +7,9 @@ namespace SariDolmus
     /// Faz 5 camera. Modes (C cycles): chase, top, driver's seat, rear passenger seat.
     /// - chase: under-damped spring (lags on acceleration, overshoots slightly on braking), look-ahead along the
     ///   velocity, FOV widens with speed, avoids buildings (incl. balconies) and, near the lens,
-    ///   street-lamp and signal poles/arms (CamObstacles); tree crowns in the way are hidden (Atmosphere.ClearCrowns)
+    ///   street-lamp and signal poles/arms (CamObstacles); while the van stands it also steps back or aside from a pole
+    ///   or lamp head that would sit in the picture right ahead of the lens (ClearLens); trees between the lens and the van
+    ///   (centre, nose, tail) are hidden (Atmosphere.ClearCrowns)
     /// - start screen: a slow swing around the van on its clearest side (BeginIntro / EndIntro)
     /// - trauma shake from impacts (BusController.LastImpact), Perlin based
     /// - interior: rides the rigidbody; the head leans against lateral/longitudinal g with a lagged spring
@@ -43,40 +45,97 @@ namespace SariDolmus
         {
             Intro = true; returning = false; mode = Chase; el = .3f; zoom = Phone.On ? .9f : .8f; snapped = false; introT = 0;
             // the orbit swings around the clearest side: a wall or a pole pulled the camera onto the van's roof
-            // (first try, 2026-12-07: the start street's kerb side). Score each of 24 directions by how much of the
-            // camera distance stays free, preferring the asked-for three-quarter front view.
-            float best = -1; introCentre = yawRad;
+            // (first try, 2026-12-07: the start street's kerb side). A ring of 72 camera spots is measured once: how
+            // much of the camera distance stays free, whether a pole or a trunk stands in front of the van, and how much
+            // poles and trunks near the lens bother the picture (Bother). The swing is the stretch of that ring with the
+            // best mean; the asked-for three-quarter front view weighs a lot (from behind, the ignition key covers the
+            // van's tail: the far side only when this one is covered). Where no ±30° stretch is clean it swings less.
+            // (2026-12-30: the old test looked at two lines to points 2.5 m from the centre, the tail is 3.7 m out: a
+            // palm trunk stood in front of it, and lamp poles a few metres from the lens crossed the picture.)
+            const int N = 72; const float Step = Mathf.PI * 2 / N;
             float k = 13.1f * zoom * bus.Spec.CamScale, ce = Mathf.Cos(el), se = Mathf.Sin(el);
             var from = new Vector3(bus.X, AvoidFromY, bus.Z);
-            for (int i = 0; i < 24; i++)
+            var focus = new Vector3(bus.X, bus.Spec.CamLookY - (Phone.On ? .75f : 0f), bus.Z);
+            introSegs.Clear();
+            foreach (var t in CityBuilder.TreeCanopies)
+                if ((t.x - bus.X) * (t.x - bus.X) + (t.y - bus.Z) * (t.y - bus.Z) < 24f * 24f)
+                    introSegs.Add((new Vector3(t.x, 0, t.y), new Vector3(t.x, 6f, t.y), .35f));
+            int trees = introSegs.Count;
+            foreach (var sg in CamObstacles.Segments)
+                if ((sg.a.x - bus.X) * (sg.a.x - bus.X) + (sg.a.z - bus.Z) * (sg.a.z - bus.Z) < 26f * 26f) introSegs.Add(sg);
+            float tanV = Mathf.Tan(55f / 2 * Mathf.Deg2Rad), tanH = tanV * (cam ? cam.aspect : 16f / 9f);
+            for (int i = 0; i < N; i++)
             {
-                float y = yawRad + i * Mathf.PI * 2 / 24, a = bus.H + y;
-                float free = 0;
-                for (int j = -2; j <= 2; j++)   // the whole swing (±0.5 rad) must be clear
-                {
-                    float aj = a + j * .25f;
-                    var want = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, bus.Spec.CamLookY + k * se, bus.Z - Mathf.Cos(aj) * k * ce);
-                    free += (AvoidObstacles(from, want) - from).magnitude / (want - from).magnitude / 5f;
-                }
-                // a tree trunk between the lens and the van's nose or tail (crowns are hidden, trunks would be too)
-                float trunks = 0;
-                for (int j = -2; j <= 2; j += 2)
-                {
-                    float aj = a + j * .25f;
-                    var cam = new Vector3(bus.X - Mathf.Sin(aj) * k * ce, 0, bus.Z - Mathf.Cos(aj) * k * ce);
-                    foreach (var end in new[] { new Vector3(bus.X + Mathf.Sin(bus.H) * 2.5f, 0, bus.Z + Mathf.Cos(bus.H) * 2.5f), new Vector3(bus.X - Mathf.Sin(bus.H) * 2.5f, 0, bus.Z - Mathf.Cos(bus.H) * 2.5f) })
-                        foreach (var t in CityBuilder.TreeCanopies)
-                            if (CamObstacles.SqrDistance(new Vector3(t.x, 0, t.y), cam, end) < 1f) trunks += .15f;
-                }
-                float score = free - trunks + .08f * Mathf.Cos(y - yawRad);
-                if (score > best) { best = score; introCentre = y; }
+                float a = bus.H + yawRad + i * Step;
+                var want = new Vector3(bus.X - Mathf.Sin(a) * k * ce, bus.Spec.CamLookY + k * se, bus.Z - Mathf.Cos(a) * k * ce);
+                var eye = AvoidObstacles(from, want);
+                ringFree[i] = (eye - from).magnitude / (want - from).magnitude;
+                ringCover[i] = VanCovered(eye, trees);
+                ringNear[i] = Bother(eye, focus, tanH, tanV, introSegs);
             }
+            float best = float.MinValue; int bi = 0, bw = 6;
+            for (int hw = 6; hw >= 2; hw -= 2)
+                for (int i = 0; i < N; i++)
+                {
+                    float free = 0, cover = 0, near = 0; int n = 2 * hw + 1;
+                    for (int j = -hw; j <= hw; j++) { int q = (i + j + N) % N; free += ringFree[q]; cover += ringCover[q]; near += ringNear[q]; }
+                    float score = free / n - 2f * cover / n - (cover > 0 ? .15f : 0f) - .5f * near / n - .35f * (1f - Mathf.Cos(i * Step)) + .01f * hw;
+                    if (score > best) { best = score; bi = i; bw = hw; IntroClear = free / n; IntroCovered = cover; IntroNear = near / n; }
+                }
+            introCentre = yawRad + bi * Step; introSwing = bw * Step;
             yaw = introCentre;
-            IntroClear = best;
         }
-        float introCentre, introT, introDrop;
+
+        /// <summary>
+        /// Start screen: does something thin stand between a camera at `eye` and the van? A pole counts 1 (it cannot be
+        /// taken away), a tree trunk 0.35 (Atmosphere hides a tree in front of the van, but the street is prettier with
+        /// it). The first `trees` entries of introSegs are trunks.
+        /// </summary>
+        float VanCovered(Vector3 eye, int trees)
+        {
+            float fx = Mathf.Sin(bus.H), fz = Mathf.Cos(bus.H);
+            float cx = bus.X - eye.x, cz = bus.Z - eye.z, dist = Mathf.Sqrt(cx * cx + cz * cz);
+            if (dist < 1f) return 0;
+            float ux = cx / dist, uz = cz / dist;
+            // the van's four corners as angles around the direction to its centre
+            float lo = 0, hi = 0; var sp = bus.Spec;
+            for (int c = 0; c < 4; c++)
+            {
+                float along = c < 2 ? sp.HitFrontZ : sp.HitRearZ, side = (c & 1) == 0 ? sp.HitHalfX : -sp.HitHalfX;
+                float px = cx + fx * along + fz * side, pz = cz + fz * along - fx * side;
+                float ang = Mathf.Atan2(ux * pz - uz * px, ux * px + uz * pz);
+                lo = Mathf.Min(lo, ang); hi = Mathf.Max(hi, ang);
+            }
+            float worst = 0;
+            for (int i = 0; i < introSegs.Count; i++)
+            {
+                var (a, b, r) = introSegs[i];
+                if (Mathf.Abs(a.x - b.x) > .05f || Mathf.Abs(a.z - b.z) > .05f) continue;   // arms and lamp heads hang above this view of the van
+                float ox = a.x - eye.x, oz = a.z - eye.z, along = ox * ux + oz * uz;
+                if (along < .5f || along > dist - .3f) continue;
+                if (Mathf.Max(a.y, b.y) < eye.y + (.2f - eye.y) * along / dist) continue;   // lower than the line to the wheels (a bin by the lens)
+                float vis = i < trees ? .35f : r > 1f ? r * .8f : r < .4f ? .25f : .1f;   // trunk, kiosk, bin, pole
+                float pad = Mathf.Asin(Mathf.Min(1f, (vis + .6f) / Mathf.Sqrt(ox * ox + oz * oz)));
+                float ang = Mathf.Atan2(ux * oz - uz * ox, along);
+                if (ang + pad > lo && ang - pad < hi) worst = Mathf.Max(worst, i < trees ? .35f : 1f);
+            }
+            return worst;
+        }
+        static readonly List<(Vector3 a, Vector3 b, float r)> introSegs = new List<(Vector3, Vector3, float)>();
+        static readonly float[] ringFree = new float[72], ringCover = new float[72], ringNear = new float[72];
+        float introCentre, introSwing = .5f, introT, introDrop;
         /// <summary>Tests: how much of the start orbit's camera distance is free (1 = nothing in the way).</summary>
         public float IntroClear;
+        /// <summary>Tests: poles / trunks in front of the van over the start swing (0 = none), mean bother from thin things near the lens (0 = none within 7 m), and the swing in radians.</summary>
+        public float IntroCovered, IntroNear;
+        public float IntroSwing => introSwing;
+        /// <summary>Tests: how many of the 72 measured sides have a pole or a trunk in front of the van / one within ~6 m of the lens.</summary>
+        public string IntroRing
+        {
+            get { int c = 0, n = 0; for (int i = 0; i < 72; i++) { if (ringCover[i] > 0) c++; if (ringNear[i] > LensBother) n++; } return $"covered {c}/72, bothered {n}/72"; }
+        }
+        /// <summary>Tests: jump to a point of the start swing (-1 one end, 0 the middle, 1 the other end).</summary>
+        public void TestIntroPhase(float u) { introT = Mathf.Asin(Mathf.Clamp(u, -1f, 1f)) / .11f; snapped = false; }
         public void EndIntro() { if (!Intro) return; Intro = false; returning = true; yaw = Mathf.DeltaAngle(0, yaw * Mathf.Rad2Deg) * Mathf.Deg2Rad; }
         /// <summary>Tests: the orbit angle of the start screen.</summary>
         public float IntroYaw => yaw;
@@ -112,7 +171,7 @@ namespace SariDolmus
                 }
             }
 
-            if (Intro) { introT += dt; yaw = introCentre + .5f * Mathf.Sin(introT * .11f); }   // start screen: slow swing around the van
+            if (Intro) { introT += dt; yaw = introCentre + introSwing * Mathf.Sin(introT * .11f); }   // start screen: slow swing around the van
             else if (returning)
             {
                 if (Inp.MouseHeld) returning = false;
@@ -173,7 +232,15 @@ namespace SariDolmus
                 // phones, start screen: the ignition key sits at the bottom centre and covered the van's nose; a little
                 // further away and looking lower, the van stands between the sign and the key
                 if (Phone.On) { introDrop = Mathf.MoveTowards(introDrop, Intro ? .75f : 0f, dt * 1.5f); lk.y -= introDrop; }
-                want = AvoidObstacles(new Vector3(bus.X, AvoidFromY, bus.Z), want);
+                var roof = new Vector3(bus.X, AvoidFromY, bus.Z);
+                want = AvoidObstacles(roof, want);
+                // standing (or rolling to a halt, under 9 km/h): a lamp head or a pole top a few metres ahead of the lens
+                // fills a corner of the picture for as long as the van stays (at every stop under a lamp). Not on the
+                // move: there they pass in a blink, and a camera that swung aside for each one never rested (measured
+                // at 9 km/h through a junction: 7 moves in 11 s). Not while the player turns the camera (it would move
+                // under the finger), not on the start screen (BeginIntro picks a clean side).
+                float clear = Intro || Inp.MouseHeld ? 0f : 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, 2.5f, speed));
+                want = GlideLens(roof, want, lk, clear, dt);
             }
             else
             {
@@ -197,7 +264,9 @@ namespace SariDolmus
             transform.position = pos + ShakePos(.35f);
             transform.rotation = Quaternion.LookRotation(look - transform.position, Vector3.up) * Quaternion.Euler(0, -FrameShiftDeg, 0) * ShakeRot(1f);
             // leaves between the lens and the van: hide those crowns (Atmosphere keeps their shadows)
-            Atmosphere.Current?.ClearCrowns(transform.position, new Vector3(bus.X, 2.0f, bus.Z));
+            // (and trees in front of its nose or its tail: seen from the side the centre line misses them)
+            var mid = new Vector3(bus.X, 2.0f, bus.Z); var along = new Vector3(fx, 0, fz);
+            Atmosphere.Current?.ClearCrowns(transform.position, mid, mid + along * (bus.Spec.HitFrontZ * .85f), mid + along * (bus.Spec.HitRearZ * .85f));
         }
 
         /// <summary>Height the chase camera's obstacle ray starts at (above the dolmuş roof / the scooter rider's head).</summary>
@@ -264,6 +333,139 @@ namespace SariDolmus
         }
 
         static readonly List<(Vector3 a, Vector3 b, float r)> nearPoles = new List<(Vector3, Vector3, float)>();
+
+        /// <summary>Chase camera, standing: from this much "bother" (see Bother) it looks for a better spot.</summary>
+        public const float LensBother = .3f;
+        /// <summary>Tests: switch the lens clearing off to compare.</summary>
+        public static bool LensClearing = true;
+        bool lensPulled;
+        float lensYaw, lensBack;   // the spot it moved to: degrees around the van, metres further out
+        static readonly List<(Vector3 a, Vector3 b, float r)> lensSegs = new List<(Vector3, Vector3, float)>();
+
+        /// <summary>
+        /// How much the poles, arms and lamp heads in `segs` bother a camera at `eye` looking at `look`: 0 = none in the
+        /// picture within 7 m ahead of the lens, 1 = one within 3 m in the middle of it. Depth along the view sets the
+        /// size on screen (a pole at the edge of a wide picture is as thick as one in the middle); towards the sides it
+        /// counts down to 0.55, there the van is not. `tanH` / `tanV`: half the field of view.
+        /// </summary>
+        static float Bother(Vector3 eye, Vector3 look, float tanH, float tanV, List<(Vector3 a, Vector3 b, float r)> segs)
+        {
+            var f = look - eye; float fl = f.magnitude;
+            var right = new Vector3(f.z, 0, -f.x); float rl = right.magnitude;
+            if (fl < .01f || rl < 1e-4f) return 0;
+            f /= fl; right /= rl;
+            var up = Vector3.Cross(f, right);
+            float worst = 0;
+            for (int i = 0; i < segs.Count; i++)
+            {
+                var (a, b, _) = segs[i];
+                var ab = b - a; int n = Mathf.Max(1, Mathf.CeilToInt(ab.magnitude / .5f));
+                for (int j = 0; j <= n; j++)
+                {
+                    var v = a + ab * ((float)j / n) - eye;
+                    float z = Vector3.Dot(v, f);
+                    if (z < .15f || z > 7f) continue;
+                    float x = Mathf.Abs(Vector3.Dot(v, right)) / (z * tanH), y = Mathf.Abs(Vector3.Dot(v, up)) / (z * tanV);
+                    if (x > 1f + .3f / (z * tanH) || y > 1f + .3f / (z * tanV)) continue;   // 0.3 m: a lamp head reaches that far from its arm
+                    float w = Mathf.Clamp01((7f - z) / 4f) * Mathf.Lerp(1f, .55f, Mathf.Clamp01((x - .35f) / .65f));
+                    if (w > worst) worst = w;
+                }
+            }
+            return worst;
+        }
+
+        /// <summary>
+        /// The chase camera at `at` (already clear of walls and of poles on its line to the van): if a pole, an arm or a
+        /// lamp head bothers it there (Bother × `strength` from LensBother up), take the spot that is bothered least for
+        /// the least change: a few degrees to either side, or 2 m further out. Not closer in, as AvoidObstacles does
+        /// for a pole on the line: that cuts the van's tail off at the bottom of the picture; and not just further
+        /// out: a lamp head under the lens then comes up into the picture. It stays on the spot it took until the
+        /// usual one is clearly fine again or another is clearly better: no flicking between two.
+        /// </summary>
+        Vector3 ClearLens(Vector3 from, Vector3 at, Vector3 look, float strength)
+        {
+            bool was = lensPulled; lensPulled = false; LensBothered = 0;
+            if (!LensClearing || strength < .05f) return at;
+            const float box = 17f;
+            lensSegs.Clear();
+            var segs = CamObstacles.Segments;
+            for (int i = 0; i < segs.Count; i++)
+            {
+                var (a, b, _) = segs[i];
+                if (Mathf.Max(a.x, b.x) < at.x - box || Mathf.Min(a.x, b.x) > at.x + box || Mathf.Max(a.z, b.z) < at.z - box || Mathf.Min(a.z, b.z) > at.z + box) continue;
+                lensSegs.Add(segs[i]);
+            }
+            if (lensSegs.Count == 0) return at;
+            float tanV = Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad), tanH = tanV * cam.aspect;
+            float usual = Bother(at, look, tanH, tanV, lensSegs) * strength;
+            LensBothered = usual;
+            if (usual < (was ? LensBother - .1f : LensBother)) return at;
+            var arm = at - from; float len = arm.magnitude;
+            if (len < 1f) return at;
+            float best = float.MaxValue, held = float.MaxValue, bestYaw = 0, bestBack = 0; Vector3 bestP = at, heldP = at;
+            for (int i = 0; i < LensSpots.Length; i++)
+            {
+                var (yawDeg, back) = LensSpots[i];
+                var p = from + Quaternion.AngleAxis(yawDeg, Vector3.up) * arm * (1f + back / len);
+                if ((AvoidObstacles(from, p) - p).sqrMagnitude > .01f) continue;   // a wall, or a pole on its line to the van
+                float t = Bother(p, look, tanH, tanV, lensSegs) * strength + .0125f * Mathf.Abs(yawDeg) + .12f * back;
+                if (was && yawDeg == lensYaw && back == lensBack) { held = t; heldP = p; }
+                if (t < best) { best = t; bestP = p; bestYaw = yawDeg; bestBack = back; }
+            }
+            if (was && held <= best + .12f) { lensPulled = true; return heldP; }
+            if (best > usual - .05f) return at;
+            lensPulled = true; lensYaw = bestYaw; lensBack = bestBack;
+            return bestP;
+        }
+        /// <summary>
+        /// ClearLens, reached at a walking pace: the camera swings to the spot it chose (and back to the usual one) at
+        /// 30° a second and 2.5 m/s instead of jumping there on its spring (measured: 16 m/s against the van).
+        /// </summary>
+        Vector3 GlideLens(Vector3 from, Vector3 at, Vector3 look, float strength, float dt)
+        {
+            ClearLens(from, at, look, strength);
+            float yawTo = lensPulled ? lensYaw : 0f, backTo = lensPulled ? lensBack : 0f;
+            if (!snapped) { lensYawNow = yawTo; lensBackNow = backTo; }
+            else { lensYawNow = Mathf.MoveTowards(lensYawNow, yawTo, 30f * dt); lensBackNow = Mathf.MoveTowards(lensBackNow, backTo, 2.5f * dt); }
+            if (lensYawNow == 0f && lensBackNow == 0f) return at;
+            var arm = at - from; float len = arm.magnitude;
+            if (len < 1f) return at;
+            return AvoidObstacles(from, from + Quaternion.AngleAxis(lensYawNow, Vector3.up) * arm * (1f + lensBackNow / len));
+        }
+        float lensYawNow, lensBackNow;
+
+        static readonly (float yawDeg, float back)[] LensSpots =
+        {
+            (8, 0), (-8, 0), (16, 0), (-16, 0), (24, 0), (-24, 0), (32, 0), (-32, 0),
+            (0, 2f), (12, 2f), (-12, 2f), (24, 2f), (-24, 2f),
+        };
+        /// <summary>Tests: the usual spot's bother in the last frame (× the speed fade).</summary>
+        public float LensBothered;
+
+        /// <summary>
+        /// Tests: the chase camera's resting spot behind the van as it stands now (default view), with or without the
+        /// lens clearing, and how much poles, arms and lamp heads bother it there (Bother, 0..1).
+        /// </summary>
+        public string TestFix;
+        public float TestLens(bool clearing, out Vector3 at)
+        {
+            float k = 13.1f * bus.Spec.CamScale, ce = Mathf.Cos(.58f), se = Mathf.Sin(.58f), fx = Mathf.Sin(bus.H), fz = Mathf.Cos(bus.H);
+            var roof = new Vector3(bus.X, AvoidFromY, bus.Z);
+            var lk = new Vector3(bus.X + fx * 5, bus.Spec.CamLookY, bus.Z + fz * 5);
+            at = AvoidObstacles(roof, new Vector3(bus.X - fx * k * ce, bus.Spec.CamLookY + k * se, bus.Z - fz * k * ce));
+            bool keep = LensClearing; LensClearing = clearing; lensPulled = false;
+            at = ClearLens(roof, at, lk, 1f);
+            LensClearing = keep; TestFix = LensFix; lensPulled = false;
+            float tanV = Mathf.Tan(55f / 2 * Mathf.Deg2Rad), tanH = tanV * cam.aspect;
+            lensSegs.Clear();
+            foreach (var sg in CamObstacles.Segments)
+                if (Mathf.Abs(sg.a.x - at.x) < 17f && Mathf.Abs(sg.a.z - at.z) < 17f) lensSegs.Add(sg);
+            return Bother(at, lk, tanH, tanV, lensSegs);
+        }
+        /// <summary>Tests: where the lens clearing last put the camera ("usual", "3.0 m out", "12° round" …).</summary>
+        public string LensFix => !lensPulled ? "usual" : (lensBack > 0 ? $"{lensBack:F1} m out" : "") + (lensYaw != 0 ? $"{(lensBack > 0 ? ", " : "")}{lensYaw:F0}° round" : "");
+        /// <summary>Tests: the camera jumps to its target on the next frame (after a teleport across the map).</summary>
+        public void TestSnap() { snapped = false; lensPulled = false; }
     }
 
     /// <summary>
