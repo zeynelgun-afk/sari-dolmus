@@ -76,4 +76,11 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
 - Yönetilen yayınlama: AÇIK (kurulum adımları bitmeden açılamıyor; mağaza girişi kaydedilince açıldı).
 - Üretim: 1.0.0, tam kullanıma sunma, 177 ülke + dünyanın geri kalanı; 13 değişiklik 30 Ara 2026 ~02:25'te
   incelemeye gönderildi. Onaydan sonra Yayın özeti → "Yayınla" denmeden mağazada görünmez.
+- İnceleme sonucu: Google 30 Ara 2026 ~02:55'te onayladı ("Son uygulama güncellemeniz onaylandı ve yayınlanmaya
+  hazır"). Yayın özeti → "13 değişikliği yayınla" düğmesi açık; basılmadı (gerçek telefonda deneme bekliyor).
+- Lansman öncesi rapor (Google'ın gerçek cihaz denemesi) dahili test yayınından 40 dakika sonra da oluşmadı; sayfa
+  kapalı test kanalı öneriyor. Gerçek cihaz kanıtı yok.
+- Onaydan sonraki ek denemeler (öykünücü, aynı paket): 3 GB bellekle (`-memory 3072`) dokunmatik test dizisinin
+  bütün satırları beklenen değerde, oyun bellekten atılmadı (kullanım 1,59 GB, boşta kalan ~0,38 GB); masaüstü
+  projesi Unity'de 0 hatayla derlendi.
 - Yapılmadı: cihaz kataloğunda RAM < 4 GB dışlama (katalog ayrı bir hizmet sözleşmesi kabul ettiriyor; Zeynel'e bırakıldı).
