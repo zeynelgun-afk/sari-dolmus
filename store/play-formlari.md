@@ -100,7 +100,7 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
   okundu, 10:37). Yayın özeti'ndeki "13 değişikliği yayınla" listesinde artık üretim satırı **1.0.1**; 1.0.0 listede
   yok. Yönetilen yayınlama açık, düğmeye basılmadı.
 
-## 1.0.2 (30 Aralık 2026) — dahili testte; üretimde hâlâ 1.0.1
+## 1.0.2 (30 Aralık 2026) — dahili test (üretime geçişi aşağıda, 2 Ocak 2027)
 - Neden: Zeynel 1.0.1'i telefonda oynadı; iki geri bildirim: "direksiyonu kullanmak zor", "arkadaki rüzgar sesi çok
   rahatsız ediyor". Düzeltme commit f5fae11 (orantılı direksiyon; hava rüzgârı sesi 0,25 × Ortam sesi, döngü dikişsiz)
   ve e56a34a (Ayarlar → Oyun → Direksiyon: Yumuşak / Normal / Keskin).
@@ -116,3 +116,21 @@ sonuna yazılır. Paket adı `com.zeynelgun.saridolmus`, geliştirici hesabı ku
   seçebilirsin. Rüzgâr sesi kısıldı." (+ en-US).
 - Üretim: dokunulmadı. Onaylı bekleyen sürüm hâlâ 1.0.1 (bu düzeltmeler onda yok); 1.0.2'yi üretime koymak yeni
   inceleme ister ve Zeynel'in ayrı onayını bekler. "Yayınla"ya basılmadı.
+
+## 1.0.2 üretime (2 Ocak 2027)
+- Zeynel 2 Oca 2027'de "artık yayına alabiliriz canlıya", ardından "yayınlayabilirsin" dedi. Mağazaya ilk çıkan sürüm
+  direksiyon ve rüzgâr sesi düzeltmeli olsun diye onaylı bekleyen 1.0.1 yayınlanmadı; üretim kanalında yeni sürüm
+  (sürüm 3) açılıp kitaplıktan 10002 (1.0.2) eklendi, tam kullanıma sunma. Sürüm notu 1.0.0'daki ile aynı ("ilk Android
+  sürümü", tr-TR + en-US): 1.0.0 ve 1.0.1 mağazaya hiç çıkmadı. Uyarı yalnız "kod gösterme dosyası yok".
+- 2 Oca 2027 ~15:12'de incelemeye gönderildi ("1 değişikliği incelemeye gönder"); konsol önce hızlı denetim yapıyor
+  ("en fazla 13 dakika"), geçince Google incelemesine kendiliğinden gider. Bu sırada Yayın özeti'nde "13 değişikliği
+  yayınla" (1.0.1) duruyordu; basılmadı.
+- Sonuç: hızlı denetim ~15:22'de geçmişti (Yayın özeti "Değişiklikleriniz şu anda inceleniyor"); 15:31'de okunduğunda
+  1.0.2 "Yayınlanmaya hazır olan değişiklikler"deydi, listede 1.0.1 yoktu (gönderimden en çok 19 dakika sonra).
+- **Yayın:** 2 Oca 2027 15:31'de "13 değişikliği yayınla" → "Değişiklikleri yayınla" denildi (Zeynel'in sözüyle).
+  Yayın özeti: "Son yayınlanma tarihi: 2 Ocak 2027", bekleyen değişiklik yok. Üretim kanalı: Etkin, son sürüm
+  10002 (1.0.2), 178 ülke/bölge, %100. Mağaza adresi 15:32'de açıldı (HTTP 200, başlık "Sarı Dolmuş: Adana
+  Sokakları"): https://play.google.com/store/apps/details?id=com.zeynelgun.saridolmus
+- Yönetilen yayınlama hâlâ AÇIK: sonraki her güncelleme onaydan sonra yine "Yayınla" ister.
+- Denetlenmedi: mağazadan temiz kurulum (telefonda Play'den indirip açma), arama sonuçlarında görünme.
+
